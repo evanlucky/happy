@@ -4,7 +4,9 @@ import { authAndSetupMachineIfNeeded } from '@/ui/auth';
 import { configuration } from '@/configuration';
 import { existsSync, rmSync } from 'node:fs';
 import { createInterface } from 'node:readline';
+import { spawn } from 'node:child_process';
 import { stopDaemon, checkIfDaemonRunningAndCleanupStaleState } from '@/daemon/controlClient';
+import { ensureDaemonRunning } from '@/daemon/ensureDaemonRunning';
 import { logger } from '@/ui/logger';
 import os from 'node:os';
 
@@ -93,6 +95,8 @@ async function handleAuthLogin(args: string[]): Promise<void> {
       console.log(chalk.green('✓ Already authenticated'));
       console.log(chalk.gray(`  Machine ID: ${settings.machineId}`));
       console.log(chalk.gray(`  Host: ${os.hostname()}`));
+      await restartDaemon();
+      console.log(chalk.gray('  Background daemon is running'));
       console.log(chalk.gray(`  Use 'happy auth login --force' to re-authenticate`));
       return;
     } else if (existingCreds && !settings?.machineId) {
@@ -106,12 +110,45 @@ async function handleAuthLogin(args: string[]): Promise<void> {
   // "Finally we'll run the auth and setup machine if needed"
   try {
     const result = await authAndSetupMachineIfNeeded();
+    await restartDaemon();
     console.log(chalk.green('\n✓ Authentication successful'));
     console.log(chalk.gray(`  Machine ID: ${result.machineId}`));
+    console.log(chalk.gray('  Background daemon is running'));
   } catch (error) {
     console.error(chalk.red('Authentication failed:'), error instanceof Error ? error.message : 'Unknown error');
     process.exit(1);
   }
+}
+
+function restartDaemon(): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const child = spawn('happycodex', ['--restart-daemon'], {
+      stdio: 'inherit',
+      env: process.env
+    });
+
+    child.on('error', async (error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOENT') {
+        try {
+          await ensureDaemonRunning();
+          resolve();
+        } catch (fallbackError) {
+          reject(fallbackError);
+        }
+        return;
+      }
+      reject(error);
+    });
+    child.on('exit', (code, signal) => {
+      if (code === 0) {
+        resolve();
+        return;
+      }
+      reject(new Error(signal
+        ? `happycodex --restart-daemon exited with signal ${signal}`
+        : `happycodex --restart-daemon exited with code ${code}`));
+    });
+  });
 }
 
 async function handleAuthLogout(): Promise<void> {

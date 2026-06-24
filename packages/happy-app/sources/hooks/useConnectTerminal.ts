@@ -9,10 +9,34 @@ import { useCheckScannerPermissions } from '@/hooks/useCheckCameraPermissions';
 import { Modal } from '@/modal';
 import { t } from '@/text';
 import { sync } from '@/sync/sync';
+import { storage } from '@/sync/storage';
+import { isMachineOnline } from '@/utils/machineUtils';
+
+const MACHINE_SYNC_TIMEOUT_MS = 15_000;
+const MACHINE_SYNC_POLL_MS = 1_000;
 
 interface UseConnectTerminalOptions {
     onSuccess?: () => void;
     onError?: (error: any) => void;
+}
+
+const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+
+async function waitForOnlineMachine() {
+    const deadline = Date.now() + MACHINE_SYNC_TIMEOUT_MS;
+
+    while (Date.now() < deadline) {
+        await sync.refreshMachines();
+
+        const machines = Object.values(storage.getState().machines);
+        if (machines.some(isMachineOnline)) {
+            return true;
+        }
+
+        await sleep(MACHINE_SYNC_POLL_MS);
+    }
+
+    return false;
 }
 
 export function useConnectTerminal(options?: UseConnectTerminalOptions) {
@@ -36,7 +60,13 @@ export function useConnectTerminal(options?: UseConnectTerminalOptions) {
             responseV2Bundle.set(sync.encryption.contentDataKey, 1);
             const responseV2 = encryptBox(responseV2Bundle, publicKey);
             await authApprove(auth.credentials!.token, publicKey, responseV1, responseV2);
-            
+
+            // CLI 收到凭证后还要注册机器并启动 daemon，单次刷新容易抢跑。
+            const hasOnlineMachine = await waitForOnlineMachine();
+            if (!hasOnlineMachine) {
+                throw new Error('Terminal authenticated, but no online machine was found after syncing.');
+            }
+
             Modal.alert(t('common.success'), t('modals.terminalConnectedSuccessfully'), [
                 { 
                     text: t('common.ok'), 
