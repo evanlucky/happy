@@ -47,15 +47,18 @@ export async function startRealtimeSession(sessionId: string, initialContext?: s
     }
 
     try {
-        // Bypass Happy server token — only when user has their own custom agent
-        const { voiceBypassToken, voiceCustomAgentId } = storage.getState().settings;
-        if (voiceBypassToken && voiceCustomAgentId) {
-            console.log('[Voice] Bypassing token, custom agent ID:', voiceCustomAgentId);
+        // Bypass Happy server token — only when user has their own custom agent.
+        // Read the active id from voiceAgentIds[voiceActiveAgentIndex] (settingsParse
+        // keeps voiceCustomAgentId derived, so this still works either way).
+        const { voiceBypassToken, voiceAgentIds, voiceActiveAgentIndex, voiceCustomAgentId } = storage.getState().settings;
+        const bypassAgentId = voiceAgentIds[voiceActiveAgentIndex] ?? voiceCustomAgentId;
+        if (voiceBypassToken && bypassAgentId) {
+            console.log('[Voice] Bypassing token, custom agent ID:', bypassAgentId);
             currentSessionId = sessionId;
             const conversationId = await voiceSession.startSession({
                 sessionId,
                 initialContext,
-                agentId: voiceCustomAgentId,
+                agentId: bypassAgentId,
             });
             currentVoiceConversationId = conversationId;
             currentVoiceSessionStartedAt = Date.now();
@@ -205,4 +208,82 @@ export function getCurrentVoiceSessionDurationSeconds(): number | undefined {
 
 export function setCurrentRealtimeSessionId(sessionId: string) {
     currentSessionId = sessionId;
+}
+
+/**
+ * Switch to a different ElevenLabs agent id from the configured voiceAgentIds list.
+ *
+ * Behaviour:
+ *  - End the current conversation cleanly.
+ *  - Persist the new active index (and the derived voiceCustomAgentId) locally.
+ *  - Bump voice session generation so RealtimeProvider remounts ElevenLabsProvider,
+ *    since the LiveKit Room can't be reused after disconnect.
+ *  - Start a new session on the same Happy sessionId, using the new agent id.
+ *
+ * `direction` is -1 or +1; callers (UI buttons) decide which way to rotate.
+ * Returns the new agentId on success, or null on failure.
+ */
+export async function switchActiveAgent(direction: -1 | 1): Promise<string | null> {
+    if (!voiceSession) {
+        console.warn('[Voice] switchActiveAgent called before voiceSession registered');
+        return null;
+    }
+
+    const settings = storage.getState().settings;
+    const list = settings.voiceAgentIds ?? [];
+    if (list.length < 2) {
+        Modal.alert(t('common.error'), t('errors.voiceNoAgentsToSwitch'));
+        return null;
+    }
+
+    const sessionIdForRestart = currentSessionId;
+    if (!sessionIdForRestart || !voiceSessionStarted) {
+        // No active session — just rotate the index without restarting anything
+        const newIndex = wrapIndex(settings.voiceActiveAgentIndex, direction, list.length);
+        storage.getState().applySettingsLocal({
+            voiceActiveAgentIndex: newIndex,
+            voiceCustomAgentId: list[newIndex],
+        });
+        return list[newIndex];
+    }
+
+    const previousIndex = settings.voiceActiveAgentIndex;
+    const newIndex = wrapIndex(previousIndex, direction, list.length);
+
+    try {
+        await stopRealtimeSession();
+    } catch (error) {
+        console.error('[Voice] Failed to stop session during switch:', error);
+    }
+
+    // Persist new active selection. settingsParse/applySettings will re-derive
+    // voiceCustomAgentId, but writing both keeps applySettingsLocal atomic from
+    // the consumer's perspective.
+    storage.getState().applySettingsLocal({
+        voiceActiveAgentIndex: newIndex,
+        voiceCustomAgentId: list[newIndex],
+    });
+
+    // Force the ElevenLabsProvider to remount — LiveKit Room can't be reused.
+    storage.getState().incrementVoiceSessionGeneration();
+
+    const nextAgentId = list[newIndex];
+    const conversationId = await startRealtimeSession(sessionIdForRestart);
+    if (!conversationId) {
+        // Restart failed — roll back the index so the UI reflects what the user
+        // is actually using (which is the original, failed-to-replace agent).
+        storage.getState().applySettingsLocal({
+            voiceActiveAgentIndex: previousIndex,
+            voiceCustomAgentId: list[previousIndex],
+        });
+        return null;
+    }
+
+    console.log('[Voice] Switched agent from index %d to %d (%s)', previousIndex, newIndex, nextAgentId);
+    return nextAgentId;
+}
+
+function wrapIndex(current: number, delta: number, length: number): number {
+    if (length <= 0) return 0;
+    return ((current + delta) % length + length) % length;
 }

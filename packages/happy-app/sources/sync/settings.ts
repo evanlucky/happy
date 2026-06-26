@@ -34,8 +34,10 @@ export const SettingsSchema = z.object({
     reviewPromptAnswered: z.boolean().describe('Whether the review prompt has been answered'),
     reviewPromptLikedApp: z.boolean().nullish().describe('Whether user liked the app when asked'),
     voiceAssistantLanguage: z.string().nullable().describe('Preferred language for voice assistant (null for auto-detect)'),
-    voiceCustomAgentId: z.string().nullable().describe('Custom ElevenLabs agent ID (null to use Happy default)'),
+    voiceCustomAgentId: z.string().nullable().describe('Custom ElevenLabs agent ID (null to use Happy default). Derived from voiceAgentIds[voiceActiveAgentIndex].'),
     voiceBypassToken: z.boolean().describe('Bypass Happy server token and connect directly to ElevenLabs (requires custom agent ID)'),
+    voiceAgentIds: z.array(z.string()).default([]).describe('User-configured ElevenLabs agent IDs for BYO. Order is significant; voiceActiveAgentIndex points to the currently selected one.'),
+    voiceActiveAgentIndex: z.number().int().min(0).default(0).describe('Index into voiceAgentIds pointing at the currently active agent.'),
     preferredLanguage: z.string().nullable().describe('Preferred UI language (null for auto-detect from device locale)'),
     recentMachinePaths: z.array(z.object({
         machineId: z.string(),
@@ -107,6 +109,8 @@ export const settingsDefaults: Settings = {
     voiceAssistantLanguage: null,
     voiceCustomAgentId: null,
     voiceBypassToken: false,
+    voiceAgentIds: [],
+    voiceActiveAgentIndex: 0,
     preferredLanguage: null,
     recentMachinePaths: [],
     lastUsedAgent: null,
@@ -143,6 +147,20 @@ export function settingsParse(settings: unknown): Settings {
         parsed.data.preferredLanguage = 'zh-Hans';
     }
 
+    // Migration: Move legacy single voiceCustomAgentId into the new voiceAgentIds list
+    if ((!parsed.data.voiceAgentIds || parsed.data.voiceAgentIds.length === 0) && parsed.data.voiceCustomAgentId) {
+        parsed.data.voiceAgentIds = [parsed.data.voiceCustomAgentId];
+        parsed.data.voiceActiveAgentIndex = 0;
+    }
+
+    // Clamp active index into the list bounds (handles stale indexes after deletes)
+    const list = parsed.data.voiceAgentIds ?? [];
+    const idx = parsed.data.voiceActiveAgentIndex ?? 0;
+    parsed.data.voiceActiveAgentIndex = list.length === 0 ? 0 : Math.min(Math.max(0, idx), list.length - 1);
+
+    // Derive voiceCustomAgentId from the active list entry so legacy readers still work
+    parsed.data.voiceCustomAgentId = list[parsed.data.voiceActiveAgentIndex] ?? null;
+
     // Merge defaults, parsed settings, and preserve unknown fields
     const unknownFields = { ...(settings as any) };
     // Remove known fields from unknownFields to preserve only the unknown ones
@@ -166,6 +184,15 @@ export function applySettings(settings: Settings, delta: Partial<Settings>): Set
             (result as any)[key] = (settingsDefaults as any)[key];
         }
     });
+
+    // Re-derive voiceCustomAgentId from the list so legacy readers stay consistent
+    const list = (result as any).voiceAgentIds as string[] | undefined;
+    const idx = (result as any).voiceActiveAgentIndex as number | undefined;
+    if (list && typeof idx === 'number') {
+        const clamped = list.length === 0 ? 0 : Math.min(Math.max(0, idx), list.length - 1);
+        (result as any).voiceActiveAgentIndex = clamped;
+        (result as any).voiceCustomAgentId = list[clamped] ?? null;
+    }
 
     return result;
 }

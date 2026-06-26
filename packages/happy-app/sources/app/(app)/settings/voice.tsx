@@ -31,6 +31,8 @@ export default React.memo(function VoiceSettingsScreen() {
     const [voiceAssistantLanguage] = useSettingMutable('voiceAssistantLanguage');
     const [voiceCustomAgentId, setVoiceCustomAgentId] = useSettingMutable('voiceCustomAgentId');
     const [voiceBypassToken, setVoiceBypassToken] = useSettingMutable('voiceBypassToken');
+    const [voiceAgentIds, setVoiceAgentIds] = useSettingMutable('voiceAgentIds');
+    const [voiceActiveAgentIndex, setVoiceActiveAgentIndex] = useSettingMutable('voiceActiveAgentIndex');
     const [voiceUpsellOverride, setVoiceUpsellOverride] = useLocalSettingMutable('voiceUpsellOverride');
     const experiments = useSetting('experiments');
     const devModeEnabled = __DEV__ || useLocalSetting('devModeEnabled');
@@ -57,22 +59,65 @@ export default React.memo(function VoiceSettingsScreen() {
         await sync.presentPaywall('voluntary_support');
     }, []);
 
-    const handleCustomAgentId = React.useCallback(async () => {
+    const handleAddAgentId = React.useCallback(async () => {
         const value = await Modal.prompt(
             t('settingsVoice.customAgentId'),
             t('settingsVoice.customAgentIdDescription'),
             {
-                defaultValue: voiceCustomAgentId ?? '',
                 placeholder: t('settingsVoice.customAgentIdPlaceholder'),
             }
         );
-        if (value !== null) {
-            const trimmed = value.trim() || null;
-            setVoiceCustomAgentId(trimmed);
-            // Auto-toggle bypass when setting/clearing agent ID
-            setVoiceBypassToken(trimmed !== null);
+        if (value === null) return;
+        const trimmed = value.trim();
+        if (!trimmed) return;
+        if (voiceAgentIds.includes(trimmed)) {
+            Modal.alert(t('common.error'), t('errors.voiceAgentDuplicate'));
+            return;
         }
-    }, [voiceCustomAgentId, setVoiceCustomAgentId, setVoiceBypassToken]);
+        const next = [...voiceAgentIds, trimmed];
+        setVoiceAgentIds(next);
+        // First id added becomes the active one and auto-enables bypass.
+        if (next.length === 1) {
+            setVoiceActiveAgentIndex(0);
+            setVoiceCustomAgentId(trimmed);
+            setVoiceBypassToken(true);
+        }
+    }, [voiceAgentIds, setVoiceAgentIds, setVoiceActiveAgentIndex, setVoiceCustomAgentId, setVoiceBypassToken]);
+
+    const handleRemoveAgentId = React.useCallback(async (index: number) => {
+        const target = voiceAgentIds[index];
+        if (!target) return;
+        const confirmed = await Modal.confirm(
+            t('settingsVoice.removeAgentTitle'),
+            t('settingsVoice.removeAgentMessage', { agentId: target }),
+            { confirmText: t('common.delete'), destructive: true },
+        );
+        if (!confirmed) return;
+        const next = voiceAgentIds.filter((_, i) => i !== index);
+        setVoiceAgentIds(next);
+        // Recompute active index: prefer to keep the currently-active one if it
+        // still exists; otherwise clamp to the new last entry.
+        let nextIndex = voiceActiveAgentIndex;
+        if (next.length === 0) {
+            nextIndex = 0;
+            setVoiceCustomAgentId(null);
+            setVoiceBypassToken(false);
+        } else if (index < voiceActiveAgentIndex) {
+            nextIndex = voiceActiveAgentIndex - 1;
+            setVoiceActiveAgentIndex(nextIndex);
+            setVoiceCustomAgentId(next[nextIndex]);
+        } else if (index === voiceActiveAgentIndex) {
+            nextIndex = Math.min(voiceActiveAgentIndex, next.length - 1);
+            setVoiceActiveAgentIndex(nextIndex);
+            setVoiceCustomAgentId(next[nextIndex]);
+        }
+    }, [voiceAgentIds, voiceActiveAgentIndex, setVoiceAgentIds, setVoiceActiveAgentIndex, setVoiceCustomAgentId, setVoiceBypassToken]);
+
+    const handleSetActiveAgent = React.useCallback((index: number) => {
+        if (index === voiceActiveAgentIndex) return;
+        setVoiceActiveAgentIndex(index);
+        setVoiceCustomAgentId(voiceAgentIds[index] ?? null);
+    }, [voiceActiveAgentIndex, voiceAgentIds, setVoiceActiveAgentIndex, setVoiceCustomAgentId]);
 
     const handleVoiceExperimentOverride = React.useCallback(() => {
         Modal.alert(
@@ -238,12 +283,56 @@ export default React.memo(function VoiceSettingsScreen() {
                 title={t('settingsVoice.byoTitle')}
                 footer={t('settingsVoice.byoDescription')}
             >
-                <Item
-                    title={t('settingsVoice.customAgentId')}
-                    subtitle={voiceCustomAgentId ?? t('settingsVoice.customAgentIdNotSet')}
-                    icon={<Ionicons name="key-outline" size={29} color="#FF9500" />}
-                    onPress={handleCustomAgentId}
-                />
+                {voiceAgentIds.length === 0 ? (
+                    <Item
+                        title={t('settingsVoice.customAgentId')}
+                        subtitle={t('settingsVoice.customAgentIdNotSet')}
+                        icon={<Ionicons name="key-outline" size={29} color="#FF9500" />}
+                        onPress={handleAddAgentId}
+                    />
+                ) : (
+                    voiceAgentIds.map((agentId, index) => {
+                        const isActive = index === voiceActiveAgentIndex;
+                        return (
+                            <Item
+                                key={`${index}-${agentId}`}
+                                title={agentId}
+                                subtitle={isActive ? t('settingsVoice.agentActive') : t('settingsVoice.agentInactive')}
+                                icon={
+                                    <Ionicons
+                                        name={isActive ? 'radio-button-on' : 'radio-button-off'}
+                                        size={29}
+                                        color={isActive ? '#34C759' : '#8E8E93'}
+                                    />
+                                }
+                                onPress={() => handleSetActiveAgent(index)}
+                                rightElement={
+                                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                                        {isActive && (
+                                            <Text style={{ fontSize: 12, color: '#34C759' }}>
+                                                {t('settingsVoice.agentActiveBadge')}
+                                            </Text>
+                                        )}
+                                        <Ionicons
+                                            name="trash-outline"
+                                            size={22}
+                                            color="#FF3B30"
+                                            onPress={() => handleRemoveAgentId(index)}
+                                        />
+                                    </View>
+                                }
+                            />
+                        );
+                    })
+                )}
+                {voiceAgentIds.length > 0 && (
+                    <Item
+                        title={t('settingsVoice.addAgent')}
+                        icon={<Ionicons name="add-circle-outline" size={29} color="#007AFF" />}
+                        onPress={handleAddAgentId}
+                        showChevron={false}
+                    />
+                )}
                 <Item
                     title={t('settingsVoice.bypassToken')}
                     subtitle={t('settingsVoice.bypassTokenSubtitle')}

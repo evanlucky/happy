@@ -8,6 +8,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { stopRealtimeSession } from '@/realtime/RealtimeSession';
 import { useUnistyles } from 'react-native-unistyles';
 import { VoiceBars } from './VoiceBars';
+import { SwitchVoiceAgentButton } from './SwitchVoiceAgentButton';
 
 interface VoiceAssistantStatusBarProps {
     variant?: 'full' | 'sidebar';
@@ -117,6 +118,7 @@ export const VoiceAssistantStatusBar = React.memo(({ variant = 'full', style }: 
                             ]}>
                                 {statusInfo.text}
                             </Text>
+                            <SwitchVoiceAgentButton color={statusInfo.textColor} />
                         </View>
                         
                         <View style={styles.rightSection}>
@@ -175,6 +177,7 @@ export const VoiceAssistantStatusBar = React.memo(({ variant = 'full', style }: 
                         ]}>
                             {statusInfo.text}
                         </Text>
+                        <SwitchVoiceAgentButton color={statusInfo.textColor} />
                     </View>
                     
                     {isVoiceSpeaking && (
