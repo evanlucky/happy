@@ -250,7 +250,9 @@ export function decryptWithEphemeralKey(encryptedBundle: Uint8Array, recipientSe
  * Ensure authentication and machine setup
  * This replaces the onboarding flow and ensures everything is ready
  */
-export async function authAndSetupMachineIfNeeded(): Promise<{
+export async function authAndSetupMachineIfNeeded(options: {
+    allowInteractiveAuth?: boolean;
+} = {}): Promise<{
     credentials: Credentials;
     machineId: string;
 }> {
@@ -262,6 +264,9 @@ export async function authAndSetupMachineIfNeeded(): Promise<{
 
     if (!credentials) {
         logger.debug('[AUTH] No credentials found, starting authentication flow...');
+        if (options.allowInteractiveAuth === false) {
+            throw new Error('Not authenticated. Run `happy auth login` first.');
+        }
         const authResult = await doAuth();
         if (!authResult) {
             throw new Error('Authentication failed or was cancelled');

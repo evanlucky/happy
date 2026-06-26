@@ -5,7 +5,7 @@ import { useAuth } from '@/auth/AuthContext';
 import { decodeBase64 } from '@/encryption/base64';
 import { encryptBox } from '@/encryption/libsodium';
 import { authApprove } from '@/auth/authApprove';
-import { useCheckScannerPermissions } from '@/hooks/useCheckCameraPermissions';
+import { launchQrScanner } from '@/hooks/useQrScanner';
 import { Modal } from '@/modal';
 import { t } from '@/text';
 import { sync } from '@/sync/sync';
@@ -42,7 +42,6 @@ async function waitForOnlineMachine() {
 export function useConnectTerminal(options?: UseConnectTerminalOptions) {
     const auth = useAuth();
     const [isLoading, setIsLoading] = React.useState(false);
-    const checkScannerPermissions = useCheckScannerPermissions();
 
     const processAuthUrl = React.useCallback(async (url: string) => {
         if (!url.startsWith('happy://terminal?')) {
@@ -85,15 +84,11 @@ export function useConnectTerminal(options?: UseConnectTerminalOptions) {
     }, [auth.credentials, options]);
 
     const connectTerminal = React.useCallback(async () => {
-        if (await checkScannerPermissions()) {
-            // Use camera scanner
-            CameraView.launchScanner({
-                barcodeTypes: ['qr']
-            });
-        } else {
-            Modal.alert(t('common.error'), t('modals.cameraPermissionsRequiredToConnectTerminal'), [{ text: t('common.ok') }]);
-        }
-    }, [checkScannerPermissions]);
+        await launchQrScanner({
+            onScanned: processAuthUrl,
+            permissionMessage: t('modals.cameraPermissionsRequiredToConnectTerminal')
+        });
+    }, [processAuthUrl]);
 
     const connectWithUrl = React.useCallback(async (url: string) => {
         return await processAuthUrl(url);

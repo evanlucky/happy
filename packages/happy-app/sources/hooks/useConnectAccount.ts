@@ -5,7 +5,7 @@ import { useAuth } from '@/auth/AuthContext';
 import { decodeBase64 } from '@/encryption/base64';
 import { encryptBox } from '@/encryption/libsodium';
 import { authAccountApprove } from '@/auth/authAccountApprove';
-import { useCheckScannerPermissions } from '@/hooks/useCheckCameraPermissions';
+import { launchQrScanner } from '@/hooks/useQrScanner';
 import { Modal } from '@/modal';
 import { t } from '@/text';
 
@@ -17,7 +17,6 @@ interface UseConnectAccountOptions {
 export function useConnectAccount(options?: UseConnectAccountOptions) {
     const auth = useAuth();
     const [isLoading, setIsLoading] = React.useState(false);
-    const checkScannerPermissions = useCheckScannerPermissions();
 
     const processAuthUrl = React.useCallback(async (url: string) => {
         if (!url.startsWith('happy:///account?')) {
@@ -50,15 +49,11 @@ export function useConnectAccount(options?: UseConnectAccountOptions) {
     }, [auth.credentials, options]);
 
     const connectAccount = React.useCallback(async () => {
-        if (await checkScannerPermissions()) {
-            // Use camera scanner
-            CameraView.launchScanner({
-                barcodeTypes: ['qr']
-            });
-        } else {
-            Modal.alert(t('common.error'), t('modals.cameraPermissionsRequiredToScanQr'), [{ text: t('common.ok') }]);
-        }
-    }, [checkScannerPermissions]);
+        await launchQrScanner({
+            onScanned: processAuthUrl,
+            permissionMessage: t('modals.cameraPermissionsRequiredToScanQr')
+        });
+    }, [processAuthUrl]);
 
     const connectWithUrl = React.useCallback(async (url: string) => {
         return await processAuthUrl(url);

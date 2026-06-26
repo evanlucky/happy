@@ -34,5 +34,7 @@ export async function ensureDaemonRunning(): Promise<void> {
     await new Promise(resolve => setTimeout(resolve, DAEMON_READY_POLL_INTERVAL_MS))
   }
 
-  logger.debug(`Happy background service did not become ready within ${DAEMON_READY_TIMEOUT_MS}ms; continuing anyway`)
+  const message = `Happy background service did not become ready within ${DAEMON_READY_TIMEOUT_MS}ms`
+  logger.debug(message)
+  throw new Error(message)
 }

@@ -132,6 +132,11 @@ export async function startDaemon(): Promise<void> {
     process.exit(0);
   }
 
+  const { credentials, machineId } = await authAndSetupMachineIfNeeded({
+    allowInteractiveAuth: false
+  });
+  logger.debug('[DAEMON RUN] Auth and machine setup complete');
+
   // Acquire exclusive lock (proves daemon is running)
   const daemonLockHandle = await acquireDaemonLock(5, 200);
   if (!daemonLockHandle) {
@@ -149,10 +154,6 @@ export async function startDaemon(): Promise<void> {
     if (caffeinateStarted) {
       logger.debug('[DAEMON RUN] Sleep prevention enabled');
     }
-
-    // Ensure auth and machine registration BEFORE anything else
-    const { credentials, machineId } = await authAndSetupMachineIfNeeded();
-    logger.debug('[DAEMON RUN] Auth and machine setup complete');
 
     // Setup state - key by PID
     const pidToTrackedSession = new Map<number, TrackedSession>();

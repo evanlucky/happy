@@ -122,29 +122,43 @@ async function handleAuthLogin(args: string[]): Promise<void> {
 
 function restartDaemon(): Promise<void> {
   return new Promise((resolve, reject) => {
+    let fallbackStarted = false;
+
+    const fallbackToEnsureDaemonRunning = async (restartError: Error) => {
+      if (fallbackStarted) {
+        return;
+      }
+
+      fallbackStarted = true;
+      logger.debug('happycodex --restart-daemon failed, falling back to direct daemon startup', restartError);
+
+      try {
+        await ensureDaemonRunning();
+        resolve();
+      } catch (fallbackError) {
+        const fallbackMessage = fallbackError instanceof Error ? fallbackError.message : String(fallbackError);
+        reject(new Error(`${restartError.message}; fallback daemon startup failed: ${fallbackMessage}`));
+      }
+    };
+
     const child = spawn('happycodex', ['--restart-daemon'], {
       stdio: 'inherit',
       env: process.env
     });
 
     child.on('error', async (error: NodeJS.ErrnoException) => {
-      if (error.code === 'ENOENT') {
-        try {
-          await ensureDaemonRunning();
-          resolve();
-        } catch (fallbackError) {
-          reject(fallbackError);
-        }
-        return;
-      }
-      reject(error);
+      await fallbackToEnsureDaemonRunning(error);
     });
     child.on('exit', (code, signal) => {
+      if (fallbackStarted) {
+        return;
+      }
+
       if (code === 0) {
         resolve();
         return;
       }
-      reject(new Error(signal
+      void fallbackToEnsureDaemonRunning(new Error(signal
         ? `happycodex --restart-daemon exited with signal ${signal}`
         : `happycodex --restart-daemon exited with code ${code}`));
     });

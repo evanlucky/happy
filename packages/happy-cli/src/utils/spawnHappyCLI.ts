@@ -43,10 +43,10 @@
  * Since we know exactly what needs to happen (run `dist/index.mjs` with specific 
  * Node.js flags), we can bypass all the wrapper layers and do it directly:
  * 
- * `spawn('node', ['--no-warnings', '--no-deprecation', 'dist/index.mjs', ...args])`
+ * `spawn(process.execPath, ['--no-warnings', '--no-deprecation', 'dist/index.mjs', ...args])`
  * 
- * This works on all platforms and achieves the same result without any of the 
- * middleman steps that were providing workarounds for Windows vs Linux differences.
+ * This works on all platforms and preserves the exact Node.js binary currently
+ * running Happy, even when PATH points at an older system Node.
  */
 
 import { SpawnOptions, type ChildProcess } from 'child_process';
@@ -101,7 +101,7 @@ export function spawnHappyCLI(args: string[], options: SpawnOptions = {}): Child
     throw new Error(errorMessage);
   }
   
-  const runtime = isBun() ? 'bun' : 'node';
+  const runtime = isBun() ? 'bun' : process.execPath;
   // Use cross-spawn so `node` resolves to `node.exe` on Windows.
   // Since Node's CVE-2024-27980 hardening, child_process.spawn('node', ...)
   // on Windows no longer falls back to appending `.exe`, producing ENOENT
