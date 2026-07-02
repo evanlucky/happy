@@ -114,7 +114,7 @@ export function getHardcodedPermissionModes(flavor: AgentFlavor, translate: Tran
     if (flavor === 'gemini') {
         return getGeminiPermissionModes(translate);
     }
-    if (flavor === 'openclaw') {
+    if (flavor === 'openclaw' || flavor === 'opencode') {
         return getOpenClawPermissionModes(translate);
     }
     return getClaudePermissionModes(translate);
@@ -133,7 +133,7 @@ export function getHardcodedModelModes(flavor: AgentFlavor, _translate: Translat
     if (flavor === 'gemini') {
         return getGeminiModelModes();
     }
-    if (flavor === 'openclaw') {
+    if (flavor === 'openclaw' || flavor === 'opencode') {
         return getOpenClawModelModes();
     }
     return getClaudeModelModes();
@@ -159,7 +159,7 @@ export function getAvailablePermissionModes(
     metadata: Metadata | null | undefined,
     translate: Translate,
 ): PermissionMode[] {
-    if (flavor === 'claude' || flavor === 'codex' || flavor === 'openclaw') {
+    if (flavor === 'claude' || flavor === 'codex' || flavor === 'openclaw' || flavor === 'opencode') {
         return hackModes(getHardcodedPermissionModes(flavor, translate));
     }
 
