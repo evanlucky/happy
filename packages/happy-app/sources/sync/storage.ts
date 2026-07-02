@@ -30,6 +30,7 @@ import { getCurrentRealtimeSessionId, getVoiceSession } from '@/realtime/Realtim
 import { isMutableTool } from "@/components/tools/knownTools";
 import { DecryptedArtifact } from "./artifactTypes";
 import { FeedItem } from "./feedTypes";
+import { mergeSessionModeOverride } from "./sessionOverridePersistence";
 
 // Debounce timer for realtimeMode changes
 let realtimeModeDebounceTimer: ReturnType<typeof setTimeout> | null = null;
@@ -393,9 +394,9 @@ export const storage = create<StorageState>()((set, get) => {
             // Load drafts and permission modes if sessions are empty (initial load)
             const isInitialLoad = Object.keys(state.sessions).length === 0;
             const savedDrafts = isInitialLoad ? sessionDrafts : {};
-            const savedPermissionModes = isInitialLoad ? sessionPermissionModes : {};
-            const savedModelModes = isInitialLoad ? sessionModelModes : {};
-            const savedEffortLevels = isInitialLoad ? sessionEffortLevels : {};
+            const savedPermissionModes = sessionPermissionModes;
+            const savedModelModes = sessionModelModes;
+            const savedEffortLevels = sessionEffortLevels;
 
             // Merge new sessions with existing ones
             const mergedSessions: Record<string, Session> = { ...state.sessions };
@@ -1012,7 +1013,11 @@ export const storage = create<StorageState>()((set, get) => {
         }),
         updateSessionPermissionMode: (sessionId: string, mode: string | null) => set((state) => {
             const session = state.sessions[sessionId];
-            if (!session) return state;
+            if (!session) {
+                sessionPermissionModes = mergeSessionModeOverride(sessionPermissionModes, state.sessions, sessionId, mode, 'permissionMode');
+                saveSessionPermissionModes(sessionPermissionModes);
+                return state;
+            }
 
             // Update the session with the new permission mode
             const updatedSessions = {
@@ -1024,15 +1029,10 @@ export const storage = create<StorageState>()((set, get) => {
             };
 
             // Collect all permission modes for persistence
-            const allModes: Record<string, string> = {};
-            Object.entries(updatedSessions).forEach(([id, sess]) => {
-                if (sess.permissionMode) {
-                    allModes[id] = sess.permissionMode;
-                }
-            });
+            sessionPermissionModes = mergeSessionModeOverride(sessionPermissionModes, updatedSessions, sessionId, mode, 'permissionMode');
 
             // Persist only explicit overrides; null/missing means code default.
-            saveSessionPermissionModes(allModes);
+            saveSessionPermissionModes(sessionPermissionModes);
 
             // No need to rebuild sessionListViewData since permission mode doesn't affect the list display
             return {
@@ -1042,7 +1042,11 @@ export const storage = create<StorageState>()((set, get) => {
         }),
         updateSessionModelMode: (sessionId: string, mode: string | null) => set((state) => {
             const session = state.sessions[sessionId];
-            if (!session) return state;
+            if (!session) {
+                sessionModelModes = mergeSessionModeOverride(sessionModelModes, state.sessions, sessionId, mode, 'modelMode');
+                saveSessionModelModes(sessionModelModes);
+                return state;
+            }
 
             // Update the session with the new model mode
             const updatedSessions = {
@@ -1054,13 +1058,8 @@ export const storage = create<StorageState>()((set, get) => {
             };
 
             // Persist only explicit overrides; null/missing means code default.
-            const allModes: Record<string, string> = {};
-            Object.entries(updatedSessions).forEach(([id, sess]) => {
-                if (sess.modelMode) {
-                    allModes[id] = sess.modelMode;
-                }
-            });
-            saveSessionModelModes(allModes);
+            sessionModelModes = mergeSessionModeOverride(sessionModelModes, updatedSessions, sessionId, mode, 'modelMode');
+            saveSessionModelModes(sessionModelModes);
 
             // No need to rebuild sessionListViewData since model mode doesn't affect the list display
             return {
@@ -1070,7 +1069,11 @@ export const storage = create<StorageState>()((set, get) => {
         }),
         updateSessionEffortLevel: (sessionId: string, level: string | null) => set((state) => {
             const session = state.sessions[sessionId];
-            if (!session) return state;
+            if (!session) {
+                sessionEffortLevels = mergeSessionModeOverride(sessionEffortLevels, state.sessions, sessionId, level, 'effortLevel');
+                saveSessionEffortLevels(sessionEffortLevels);
+                return state;
+            }
 
             const updatedSessions = {
                 ...state.sessions,
@@ -1081,13 +1084,8 @@ export const storage = create<StorageState>()((set, get) => {
             };
 
             // Persist effort levels so the selection survives app restart (#1028).
-            const allLevels: Record<string, string> = {};
-            Object.entries(updatedSessions).forEach(([id, sess]) => {
-                if (sess.effortLevel) {
-                    allLevels[id] = sess.effortLevel;
-                }
-            });
-            saveSessionEffortLevels(allLevels);
+            sessionEffortLevels = mergeSessionModeOverride(sessionEffortLevels, updatedSessions, sessionId, level, 'effortLevel');
+            saveSessionEffortLevels(sessionEffortLevels);
 
             return {
                 ...state,
@@ -1096,7 +1094,15 @@ export const storage = create<StorageState>()((set, get) => {
         }),
         resetSessionAgentOverrides: (sessionId: string) => set((state) => {
             const session = state.sessions[sessionId];
-            if (!session) return state;
+            if (!session) {
+                sessionPermissionModes = mergeSessionModeOverride(sessionPermissionModes, state.sessions, sessionId, null, 'permissionMode');
+                sessionModelModes = mergeSessionModeOverride(sessionModelModes, state.sessions, sessionId, null, 'modelMode');
+                sessionEffortLevels = mergeSessionModeOverride(sessionEffortLevels, state.sessions, sessionId, null, 'effortLevel');
+                saveSessionPermissionModes(sessionPermissionModes);
+                saveSessionModelModes(sessionModelModes);
+                saveSessionEffortLevels(sessionEffortLevels);
+                return state;
+            }
 
             const updatedSessions = {
                 ...state.sessions,
@@ -1108,17 +1114,12 @@ export const storage = create<StorageState>()((set, get) => {
                 }
             };
 
-            const permissionModes: Record<string, string> = {};
-            const modelModes: Record<string, string> = {};
-            const effortLevels: Record<string, string> = {};
-            Object.entries(updatedSessions).forEach(([id, sess]) => {
-                if (sess.permissionMode) permissionModes[id] = sess.permissionMode;
-                if (sess.modelMode) modelModes[id] = sess.modelMode;
-                if (sess.effortLevel) effortLevels[id] = sess.effortLevel;
-            });
-            saveSessionPermissionModes(permissionModes);
-            saveSessionModelModes(modelModes);
-            saveSessionEffortLevels(effortLevels);
+            sessionPermissionModes = mergeSessionModeOverride(sessionPermissionModes, updatedSessions, sessionId, null, 'permissionMode');
+            sessionModelModes = mergeSessionModeOverride(sessionModelModes, updatedSessions, sessionId, null, 'modelMode');
+            sessionEffortLevels = mergeSessionModeOverride(sessionEffortLevels, updatedSessions, sessionId, null, 'effortLevel');
+            saveSessionPermissionModes(sessionPermissionModes);
+            saveSessionModelModes(sessionModelModes);
+            saveSessionEffortLevels(sessionEffortLevels);
 
             return {
                 ...state,
