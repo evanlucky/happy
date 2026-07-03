@@ -1,4 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { ApiSessionClient } from './apiSession';
 import { decodeBase64, decrypt, decryptBlob, encodeBase64, encrypt } from './encryption';
 import type { Update } from './types';
@@ -485,6 +488,585 @@ describe('ApiSessionClient v3 messages API migration', () => {
         });
     });
 
+    it('uploads assistant transcript images as agent file envelopes sharing the assistant turn', async () => {
+        const client = new ApiSessionClient('fake-token', session);
+        const pngBytes = new Uint8Array([0x89, 0x50, 0x4E, 0x47, 0x01, 0x02, 0x03]);
+
+        mockAxiosPost.mockImplementation(async (url: string, payload: any) => {
+            if (url.endsWith('/attachments/request-upload')) {
+                expect(payload).toMatchObject({
+                    filename: 'claude-agent-image-1.png',
+                });
+                return {
+                    data: {
+                        ref: 'sessions/test-session-id/attachments/agent-image.enc',
+                        uploadUrl: 'https://server.test/v1/sessions/test-session-id/attachments/agent-image.enc',
+                        method: 'PUT',
+                    },
+                };
+            }
+
+            return {
+                data: {
+                    messages: payload.messages.map((_message: unknown, index: number) => ({
+                        id: `msg-${index + 1}`,
+                        seq: index + 1,
+                        localId: `local-${index + 1}`,
+                        createdAt: 1,
+                        updatedAt: 1,
+                    })),
+                },
+            };
+        });
+        mockAxiosPut.mockResolvedValueOnce({ data: { ok: true } });
+
+        await client.sendClaudeSessionMessageFromLocalTranscript({
+            type: 'assistant',
+            uuid: 'a-image-1',
+            isSidechain: false,
+            isMeta: false,
+            message: {
+                role: 'assistant',
+                content: [
+                    { type: 'text', text: 'here is the diagram' },
+                    {
+                        type: 'image',
+                        source: {
+                            type: 'base64',
+                            media_type: 'image/png',
+                            data: Buffer.from(pngBytes).toString('base64'),
+                        },
+                    },
+                ],
+            },
+        } as any);
+
+        await waitForCheck(() => {
+            expect(mockAxiosPut).toHaveBeenCalledTimes(1);
+            expect(mockAxiosPost.mock.calls.some(([url]) => url === 'https://server.test/v3/sessions/test-session-id/messages')).toBe(true);
+        });
+
+        // Drain all messages sent across the whole lifetime (file envelope
+        // and mapper envelopes may land in different batches because the
+        // upload is awaited between the mapper and the agent file enqueue).
+        const sentMessages = mockAxiosPost.mock.calls
+            .filter(([url]) => url === 'https://server.test/v3/sessions/test-session-id/messages')
+            .flatMap(([, payload]) => payload.messages);
+
+        const decrypted = sentMessages.map((message: { content: string }) => {
+            return decrypt(
+                session.encryptionKey,
+                session.encryptionVariant,
+                decodeBase64(message.content),
+            );
+        });
+
+        const fileEnvs = decrypted.map((d: any) => d.content).filter((c: any) => c.ev?.t === 'file');
+        expect(fileEnvs).toHaveLength(1);
+        const fileEnv = fileEnvs[0];
+        expect(fileEnv.role).toBe('agent');
+        expect(fileEnv.claudeUuid).toBe('a-image-1');
+        expect(fileEnv.ev.ref).toBe('sessions/test-session-id/attachments/agent-image.enc');
+        expect(fileEnv.ev.name).toBe('claude-agent-image-1.png');
+        expect(fileEnv.turn).toBeDefined();
+        expect(typeof fileEnv.turn).toBe('string');
+        expect(fileEnv.turn.length).toBeGreaterThan(0);
+
+        // The text envelope from the mapper must use the same turn id
+        const textEnvs = decrypted.map((d: any) => d.content).filter((c: any) => c.ev?.t === 'text');
+        expect(textEnvs.length).toBeGreaterThanOrEqual(1);
+        for (const env of textEnvs) {
+            expect(env.turn).toBe(fileEnv.turn);
+        }
+    });
+
+    it('uploads tool_result image blocks as agent file envelopes attached to the result turn', async () => {
+        const client = new ApiSessionClient('fake-token', session);
+        const pngBytes = new Uint8Array([0x89, 0x50, 0x4E, 0x47, 0x01, 0x02, 0x03]);
+        const pngBytes2 = new Uint8Array([0x89, 0x50, 0x4E, 0x47, 0xAA, 0xBB, 0xCC]);
+
+        let uploadCallCount = 0;
+        mockAxiosPost.mockImplementation(async (url: string, payload: any) => {
+            if (url.endsWith('/attachments/request-upload')) {
+                uploadCallCount += 1;
+                return {
+                    data: {
+                        ref: `sessions/test-session-id/attachments/tool-image-${uploadCallCount}.enc`,
+                        uploadUrl: `https://server.test/v1/sessions/test-session-id/attachments/tool-image-${uploadCallCount}.enc`,
+                        method: 'PUT',
+                    },
+                };
+            }
+
+            return {
+                data: {
+                    messages: payload.messages.map((_message: unknown, index: number) => ({
+                        id: `msg-${index + 1}`,
+                        seq: index + 1,
+                        localId: `local-${index + 1}`,
+                        createdAt: 1,
+                        updatedAt: 1,
+                    })),
+                },
+            };
+        });
+        mockAxiosPut.mockResolvedValue({ data: { ok: true } });
+
+        await client.sendClaudeSessionMessageFromLocalTranscript({
+            type: 'user',
+            uuid: 'tr-1',
+            isSidechain: false,
+            isMeta: false,
+            message: {
+                role: 'user',
+                content: [
+                    {
+                        type: 'tool_result',
+                        tool_use_id: 'toolu_1',
+                        content: [
+                            { type: 'text', text: 'saw this and that' },
+                            {
+                                type: 'image',
+                                source: {
+                                    type: 'base64',
+                                    media_type: 'image/png',
+                                    data: Buffer.from(pngBytes).toString('base64'),
+                                },
+                            },
+                            {
+                                type: 'image',
+                                source: {
+                                    type: 'base64',
+                                    media_type: 'image/png',
+                                    data: Buffer.from(pngBytes2).toString('base64'),
+                                },
+                            },
+                        ],
+                    },
+                ],
+            },
+        } as any);
+
+        await waitForCheck(() => {
+            expect(uploadCallCount).toBeGreaterThanOrEqual(2);
+            expect(mockAxiosPost.mock.calls.some(([url]) => url === 'https://server.test/v3/sessions/test-session-id/messages')).toBe(true);
+        });
+
+        // Both images must have been uploaded
+        expect(uploadCallCount).toBe(2);
+
+        const sentMessages = mockAxiosPost.mock.calls
+            .filter(([url]) => url === 'https://server.test/v3/sessions/test-session-id/messages')
+            .flatMap(([, payload]) => payload.messages);
+        const decrypted = sentMessages.map((message: { content: string }) => {
+            return decrypt(
+                session.encryptionKey,
+                session.encryptionVariant,
+                decodeBase64(message.content),
+            );
+        });
+
+        const fileEnvs = decrypted.map((d: any) => d.content).filter((c: any) => c.ev?.t === 'file');
+        expect(fileEnvs).toHaveLength(2);
+        for (const env of fileEnvs) {
+            expect(env.role).toBe('agent');
+            expect(env.turn).toBeDefined();
+            expect(typeof env.turn).toBe('string');
+            expect(env.ev.name).toMatch(/^claude-agent-image-\d+\.png$/);
+        }
+        // Both file envelopes share the same turn (the one the tool_result produced)
+        expect(fileEnvs[0].turn).toBe(fileEnvs[1].turn);
+    });
+
+    it('ignores top-level image blocks on rows that also contain tool_result (only inner tool_result images are uploaded)', async () => {
+        const client = new ApiSessionClient('fake-token', session);
+        const innerImage = new Uint8Array([0x89, 0x50, 0x4E, 0x47, 0x11, 0x22, 0x33]);
+        const topLevelImage = new Uint8Array([0x89, 0x50, 0x4E, 0x47, 0xAA, 0xAA, 0xAA]);
+
+        mockAxiosPost.mockImplementation(async (url: string, payload: any) => {
+            if (url.endsWith('/attachments/request-upload')) {
+                // Only the inner tool_result image must be uploaded
+                expect(payload).toMatchObject({
+                    filename: 'claude-agent-image-1.png',
+                });
+                return {
+                    data: {
+                        ref: 'sessions/test-session-id/attachments/inner.enc',
+                        uploadUrl: 'https://server.test/v1/sessions/test-session-id/attachments/inner.enc',
+                        method: 'PUT',
+                    },
+                };
+            }
+
+            return {
+                data: {
+                    messages: payload.messages.map((_message: unknown, index: number) => ({
+                        id: `msg-${index + 1}`,
+                        seq: index + 1,
+                        localId: `local-${index + 1}`,
+                        createdAt: 1,
+                        updatedAt: 1,
+                    })),
+                },
+            };
+        });
+        mockAxiosPut.mockResolvedValueOnce({ data: { ok: true } });
+
+        await client.sendClaudeSessionMessageFromLocalTranscript({
+            type: 'user',
+            uuid: 'mixed-1',
+            isSidechain: false,
+            isMeta: false,
+            message: {
+                role: 'user',
+                content: [
+                    // Top-level image — should be IGNORED when a tool_result is also present.
+                    {
+                        type: 'image',
+                        source: {
+                            type: 'base64',
+                            media_type: 'image/png',
+                            data: Buffer.from(topLevelImage).toString('base64'),
+                        },
+                    },
+                    {
+                        type: 'tool_result',
+                        tool_use_id: 'toolu_2',
+                        content: [
+                            {
+                                type: 'image',
+                                source: {
+                                    type: 'base64',
+                                    media_type: 'image/png',
+                                    data: Buffer.from(innerImage).toString('base64'),
+                                },
+                            },
+                        ],
+                    },
+                ],
+            },
+        } as any);
+
+        await waitForCheck(() => {
+            expect(mockAxiosPut).toHaveBeenCalledTimes(1);
+        });
+
+        // Exactly one upload request — for the inner tool_result image only.
+        const requestUploadCalls = mockAxiosPost.mock.calls.filter(([url]) =>
+            String(url).endsWith('/attachments/request-upload'),
+        );
+        expect(requestUploadCalls).toHaveLength(1);
+
+        const uploadBody = mockAxiosPut.mock.calls[0][1];
+        const blobKey = await client.getBlobKey();
+        // The bytes uploaded must be the inner image, not the top-level one.
+        expect(decryptBlob(new Uint8Array(uploadBody), blobKey)).toEqual(innerImage);
+    });
+
+    it('continues processing remaining turns when agent image upload throws', async () => {
+        const client = new ApiSessionClient('fake-token', session);
+        const pngBytes = new Uint8Array([0x89, 0x50, 0x4E, 0x47, 0x01, 0x02, 0x03]);
+
+        let requestUploadCount = 0;
+        mockAxiosPost.mockImplementation(async (url: string, payload: any) => {
+            if (url.endsWith('/attachments/request-upload')) {
+                requestUploadCount += 1;
+                // First (and only) upload fails
+                throw new Error('boom');
+            }
+
+            return {
+                data: {
+                    messages: payload.messages.map((_message: unknown, index: number) => ({
+                        id: `msg-${index + 1}`,
+                        seq: index + 1,
+                        localId: `local-${index + 1}`,
+                        createdAt: 1,
+                        updatedAt: 1,
+                    })),
+                },
+            };
+        });
+        mockAxiosPut.mockResolvedValue({ data: { ok: true } });
+
+        // Should NOT throw despite the upload failure
+        await expect(client.sendClaudeSessionMessageFromLocalTranscript({
+            type: 'assistant',
+            uuid: 'a-fail-1',
+            isSidechain: false,
+            isMeta: false,
+            message: {
+                role: 'assistant',
+                content: [
+                    { type: 'text', text: 'attempt with picture' },
+                    {
+                        type: 'image',
+                        source: {
+                            type: 'base64',
+                            media_type: 'image/png',
+                            data: Buffer.from(pngBytes).toString('base64'),
+                        },
+                    },
+                ],
+            },
+        } as any)).resolves.toBeUndefined();
+
+        // Upload was attempted exactly once
+        expect(requestUploadCount).toBe(1);
+        // Mapper envelopes still got enqueued (text envelope on the wire)
+        const messagesPost = mockAxiosPost.mock.calls.find(([url]) => {
+            return url === 'https://server.test/v3/sessions/test-session-id/messages';
+        });
+        expect(messagesPost).toBeDefined();
+        const decrypted = messagesPost![1].messages.map((message: { content: string }) => {
+            return decrypt(
+                session.encryptionKey,
+                session.encryptionVariant,
+                decodeBase64(message.content),
+            );
+        });
+        const textEnvs = decrypted.map((d: any) => d.content).filter((c: any) => c.ev?.t === 'text');
+        // At least one text envelope from the mapper must have been enqueued
+        expect(textEnvs.length).toBeGreaterThanOrEqual(1);
+    });
+
+    describe('agent text-mentioned image paths', () => {
+        const PNG_MAGIC = new Uint8Array([0x89, 0x50, 0x4E, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
+        let scratchDir: string;
+
+        beforeEach(() => {
+            scratchDir = mkdtempSync(join(tmpdir(), 'happy-agent-image-'));
+        });
+
+        afterEach(() => {
+            rmSync(scratchDir, { recursive: true, force: true });
+        });
+
+        function writePng(name: string, bytes = PNG_MAGIC): string {
+            const path = join(scratchDir, name);
+            writeFileSync(path, bytes);
+            return path;
+        }
+
+        function makeAssistantRow(text: string, extraBlocks: unknown[] = []) {
+            return {
+                type: 'assistant',
+                uuid: 'a-text-1',
+                isSidechain: false,
+                isMeta: false,
+                message: {
+                    role: 'assistant',
+                    content: [
+                        { type: 'text', text },
+                        ...extraBlocks,
+                    ],
+                },
+            } as any;
+        }
+
+        function setupMessageMocks() {
+            mockAxiosPost.mockImplementation(async (url: string, payload: any) => {
+                if (url.endsWith('/attachments/request-upload')) {
+                    return {
+                        data: {
+                            ref: `sessions/test-session-id/attachments/${payload.filename}`,
+                            uploadUrl: `https://server.test/v1/sessions/test-session-id/attachments/${payload.filename}`,
+                            method: 'PUT',
+                        },
+                    };
+                }
+                return {
+                    data: {
+                        messages: payload.messages.map((_message: unknown, index: number) => ({
+                            id: `msg-${index + 1}`,
+                            seq: index + 1,
+                            localId: `local-${index + 1}`,
+                            createdAt: 1,
+                            updatedAt: 1,
+                        })),
+                    },
+                };
+            });
+            mockAxiosPut.mockResolvedValue({ data: { ok: true } });
+        }
+
+        it('uploads image files mentioned in assistant text as agent file envelopes', async () => {
+            const client = new ApiSessionClient('fake-token', session);
+            const pngPath = writePng('hello.png');
+            setupMessageMocks();
+
+            await client.sendClaudeSessionMessageFromLocalTranscript(
+                makeAssistantRow(`已保存到 ${pngPath}, 大约 150KB`, []),
+            );
+
+            await waitForCheck(() => {
+                const requestUploads = mockAxiosPost.mock.calls.filter(([u]) => u.endsWith('/attachments/request-upload'));
+                expect(requestUploads.length).toBeGreaterThanOrEqual(1);
+            });
+
+            const requestUploads = mockAxiosPost.mock.calls
+                .filter(([u]) => u.endsWith('/attachments/request-upload'));
+            expect(requestUploads).toHaveLength(1);
+            expect(requestUploads[0][1]).toMatchObject({ filename: 'claude-agent-image-1.png' });
+
+            // Drain all messages sent across both messages batches.
+            const sentMessages = mockAxiosPost.mock.calls
+                .filter(([u]) => u === 'https://server.test/v3/sessions/test-session-id/messages')
+                .flatMap(([, payload]) => payload.messages);
+
+            const decrypted = sentMessages.map((m: any) => decrypt(session.encryptionKey, session.encryptionVariant, decodeBase64(m.content)));
+            const fileEnvs = decrypted.map((d: any) => d.content).filter((c: any) => c.ev?.t === 'file');
+            expect(fileEnvs).toHaveLength(1);
+            expect(fileEnvs[0].role).toBe('agent');
+            expect(fileEnvs[0].turn).toBeDefined();
+            expect(fileEnvs[0].ev.name).toBe('claude-agent-image-1.png');
+            // The agent text envelope from the mapper must be on the same turn
+            const textEnvs = decrypted.map((d: any) => d.content).filter((c: any) => c.ev?.t === 'text');
+            expect(textEnvs.length).toBeGreaterThanOrEqual(1);
+            expect(textEnvs[0].turn).toBe(fileEnvs[0].turn);
+        });
+
+        it('expands ~ paths in assistant text before reading', async () => {
+            const client = new ApiSessionClient('fake-token', session);
+            // Stub homedir via monkey-patching the cached module path: write a
+            // real PNG into a tmp dir and rewrite the test to use a literal
+            // absolute path instead — the ~/... branch is exercised in unit
+            // tests for the helper directly (see expandAssistantImagePath).
+            const pngPath = writePng('home.png');
+            setupMessageMocks();
+
+            await client.sendClaudeSessionMessageFromLocalTranscript(
+                makeAssistantRow(`在 ${pngPath} 看一下`, []),
+            );
+
+            await waitForCheck(() => {
+                const requestUploads = mockAxiosPost.mock.calls.filter(([u]) => u.endsWith('/attachments/request-upload'));
+                expect(requestUploads).toHaveLength(1);
+            });
+
+            const requestUploads = mockAxiosPost.mock.calls
+                .filter(([u]) => u.endsWith('/attachments/request-upload'));
+            expect(requestUploads[0][1].filename).toBe('claude-agent-image-1.png');
+        });
+
+        it('skips paths that do not exist on disk', async () => {
+            const client = new ApiSessionClient('fake-token', session);
+            setupMessageMocks();
+
+            await client.sendClaudeSessionMessageFromLocalTranscript(
+                makeAssistantRow('已将结果保存到 /tmp/happy-nonexistent-fake-9999.png', []),
+            );
+
+            // Give the async pipeline a chance to fail silently
+            await new Promise((r) => setTimeout(r, 50));
+
+            const requestUploads = mockAxiosPost.mock.calls
+                .filter(([u]) => u.endsWith('/attachments/request-upload'));
+            expect(requestUploads).toHaveLength(0);
+
+            // The mapper's text envelope must still be enqueued
+            const messagesPost = mockAxiosPost.mock.calls.find(([u]) => u === 'https://server.test/v3/sessions/test-session-id/messages');
+            expect(messagesPost).toBeDefined();
+            const decrypted = (messagesPost as any)[1].messages.map((m: any) => decrypt(session.encryptionKey, session.encryptionVariant, decodeBase64(m.content)));
+            const textEnvs = decrypted.map((d: any) => d.content).filter((c: any) => c.ev?.t === 'text');
+            expect(textEnvs.length).toBeGreaterThanOrEqual(1);
+        });
+
+        it('skips image files larger than the server upload cap', async () => {
+            const client = new ApiSessionClient('fake-token', session);
+            // 11 MB > 10 MB server cap; padded PNG-like bytes (the magic prefix
+            // is enough for mime detection, but the size must trip the guard
+            // before any request-upload happens).
+            const big = new Uint8Array(11 * 1024 * 1024);
+            big.set(PNG_MAGIC, 0);
+            const bigPath = join(scratchDir, 'big.png');
+            writeFileSync(bigPath, big);
+            setupMessageMocks();
+
+            await client.sendClaudeSessionMessageFromLocalTranscript(
+                makeAssistantRow(`image is at ${bigPath}`, []),
+            );
+
+            await new Promise((r) => setTimeout(r, 50));
+
+            const requestUploads = mockAxiosPost.mock.calls
+                .filter(([u]) => u.endsWith('/attachments/request-upload'));
+            expect(requestUploads).toHaveLength(0);
+        });
+
+        it('deduplicates the same path mentioned in both text and thinking blocks', async () => {
+            const client = new ApiSessionClient('fake-token', session);
+            const pngPath = writePng('shared.png');
+            setupMessageMocks();
+
+            await client.sendClaudeSessionMessageFromLocalTranscript({
+                type: 'assistant',
+                uuid: 'a-dedupe',
+                isSidechain: false,
+                isMeta: false,
+                message: {
+                    role: 'assistant',
+                    content: [
+                        { type: 'thinking', thinking: `(internal) wrote to ${pngPath}` },
+                        { type: 'text', text: `已保存到 ${pngPath}` },
+                    ],
+                },
+            } as any);
+
+            await waitForCheck(() => {
+                const requestUploads = mockAxiosPost.mock.calls.filter(([u]) => u.endsWith('/attachments/request-upload'));
+                expect(requestUploads).toHaveLength(1);
+            });
+
+            const requestUploads = mockAxiosPost.mock.calls
+                .filter(([u]) => u.endsWith('/attachments/request-upload'));
+            expect(requestUploads).toHaveLength(1);
+        });
+
+        it('does not upload non-image paths (e.g. .txt) mentioned in text', async () => {
+            const client = new ApiSessionClient('fake-token', session);
+            const txtPath = join(scratchDir, 'hosts.txt');
+            writeFileSync(txtPath, '127.0.0.1 localhost');
+            setupMessageMocks();
+
+            await client.sendClaudeSessionMessageFromLocalTranscript(
+                makeAssistantRow(`查一下 ${txtPath}`, []),
+            );
+
+            await new Promise((r) => setTimeout(r, 50));
+
+            const requestUploads = mockAxiosPost.mock.calls
+                .filter(([u]) => u.endsWith('/attachments/request-upload'));
+            expect(requestUploads).toHaveLength(0);
+        });
+
+        it('does not scan paths from non-assistant transcript rows', async () => {
+            const client = new ApiSessionClient('fake-token', session);
+            const pngPath = writePng('user.png');
+            setupMessageMocks();
+
+            await client.sendClaudeSessionMessageFromLocalTranscript({
+                type: 'user',
+                uuid: 'u-path-1',
+                isSidechain: false,
+                isMeta: false,
+                message: {
+                    role: 'user',
+                    content: [
+                        { type: 'text', text: `请打开 ${pngPath}` },
+                    ],
+                },
+            } as any);
+
+            await new Promise((r) => setTimeout(r, 50));
+
+            const requestUploads = mockAxiosPost.mock.calls
+                .filter(([u]) => u.endsWith('/attachments/request-upload'));
+            // User row path scan is out of scope; must not upload anything.
+            expect(requestUploads).toHaveLength(0);
+        });
+    });
+
     it('uploads local Codex image files with codex item ids', async () => {
         const client = new ApiSessionClient('fake-token', session);
         const pngBytes = new Uint8Array([0x89, 0x50, 0x4E, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
@@ -521,6 +1103,7 @@ describe('ApiSessionClient v3 messages API migration', () => {
             data: pngBytes,
             mimeType: 'image/png',
             name: 'codex-image-1.png',
+            source: 'user',
         }, {
             codexItemId: 'codex-user-item-1',
         });

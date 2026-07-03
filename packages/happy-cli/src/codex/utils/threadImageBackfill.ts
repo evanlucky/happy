@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import type { CreateEnvelopeOptions, SessionEnvelope } from '@slopus/happy-wire';
 import { createEnvelope } from '@slopus/happy-wire';
 
+import type { LocalImageAttachment } from '@/api/apiSession';
 import { logger } from '@/ui/logger';
 
 import type { Thread, ThreadItem } from '../codexAppServerTypes';
@@ -15,7 +16,7 @@ import {
 } from './sessionProtocolMapper';
 
 type LocalImageUpload = (
-    attachment: { data: Uint8Array; mimeType: string; name: string },
+    attachment: LocalImageAttachment,
     opts: Pick<CreateEnvelopeOptions, 'id' | 'time' | 'codexItemId'> & { codexItemId: string },
 ) => Promise<SessionEnvelope>;
 
@@ -38,7 +39,7 @@ function localImagePaths(item: ThreadItem): string[] {
 async function localImagePathToAttachment(
     path: string,
     index: number,
-): Promise<{ data: Uint8Array; mimeType: string; name: string } | null> {
+): Promise<LocalImageAttachment | null> {
     try {
         const data = new Uint8Array(await readFile(path));
         const detected = detectSupportedImageType(data);
@@ -46,10 +47,12 @@ async function localImagePathToAttachment(
             logger.debug('[Codex image backfill] Skipping unsupported local image input');
             return null;
         }
+        // Codex images are always echoed back as user input, so source stays 'user'.
         return {
             data,
             mimeType: detected.mimeType,
             name: `codex-image-${index}.${detected.extension}`,
+            source: 'user',
         };
     } catch (error) {
         logger.debug('[Codex image backfill] Skipping unavailable local image input', {
