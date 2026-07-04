@@ -5,9 +5,8 @@
  * upstream Happy HTTP MCP server. We can't easily exercise the real STDIO
  * transport in-process, so we test the two pieces that matter:
  *
- *   1. `toZodShape` — distinguishes already-Zod shapes from raw JSON Schema
- *      and produces a passthrough Zod object for the latter, so the bridge
- *      can re-register any tool the upstream exposes.
+ *   1. `toZodShape` — 把上游 MCP JSON Schema 转成 `registerTool`
+ *      需要的 Zod shape，让 Codex 看到和 Happy HTTP MCP 服务端一致的参数名。
  *
  *   2. `discoverAndRegister` — given a fake upstream client that returns a
  *      tool list, the local server's `tools/list` should expose the same
@@ -33,15 +32,37 @@ async function makeServerClientPair() {
 }
 
 describe('toZodShape', () => {
-    it('returns a shape that accepts arbitrary key/value arguments', () => {
+    it('preserves required and optional object properties from JSON Schema', () => {
         const shape = toZodShape({
             type: 'object',
-            properties: { path: { type: 'string' } },
+            properties: {
+                path: {
+                    type: 'string',
+                    description: 'Absolute path to the image file on local disk',
+                    minLength: 1,
+                },
+                caption: {
+                    type: 'string',
+                    description: 'Optional short caption shown next to the image',
+                    maxLength: 500,
+                },
+            },
             required: ['path'],
         });
-        // Should be safe to parse arbitrary input through the resulting shape.
-        const result = z.object(shape).safeParse({ path: '/tmp/x.png', extra: 'ignored' });
-        expect(result.success).toBe(true);
+        const parser = z.object(shape);
+
+        expect(Object.keys(shape).sort()).toEqual(['caption', 'path']);
+        expect(parser.safeParse({ path: '/tmp/x.png' }).success).toBe(true);
+        expect(parser.safeParse({ path: '', caption: 'hello' }).success).toBe(false);
+        expect(parser.safeParse({ caption: 'hello' }).success).toBe(false);
+        expect(parser.safeParse({ path: '/tmp/x.png', caption: 'a'.repeat(501) }).success).toBe(false);
+    });
+
+    it('falls back to a permissive value field for unrecognized schemas', () => {
+        const shape = toZodShape(null);
+
+        expect(Object.keys(shape)).toEqual(['value']);
+        expect(z.object(shape).safeParse({ value: { anything: true } }).success).toBe(true);
     });
 });
 

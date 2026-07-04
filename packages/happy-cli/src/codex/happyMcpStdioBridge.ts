@@ -33,13 +33,68 @@ function parseArgs(argv: string[]): { url: string | null } {
 }
 
 /**
- * The MCP SDK's `registerTool` expects a `ZodRawShape` (a flat object whose
- * values are Zod types). The upstream Happy HTTP MCP server already
- * validates the input against its own JSON Schema, so the bridge accepts
- * any flat object and forwards the original arguments as-is.
+ * MCP SDK 的 `registerTool` 需要 `ZodRawShape`。`tools/list` 返回的是上游
+ * Happy HTTP MCP 的 JSON Schema，所以这里必须保留真实参数名；否则 Codex
+ * 会看到错误的参数契约，进而发出被服务端拒绝的调用。
  */
-export function toZodShape(_inputSchema: unknown): z.ZodRawShape {
+export function toZodShape(inputSchema: unknown): z.ZodRawShape {
+  if (isRecord(inputSchema) && isRecord(inputSchema.properties)) {
+    const required = new Set(
+      Array.isArray(inputSchema.required)
+        ? inputSchema.required.filter((field): field is string => typeof field === 'string')
+        : [],
+    );
+    const shape: Record<string, z.ZodTypeAny> = {};
+
+    for (const [name, propertySchema] of Object.entries(inputSchema.properties)) {
+      const property = isRecord(propertySchema) ? propertySchema : {};
+      let value = zodForJsonSchemaProperty(property);
+      const description = property.description;
+
+      if (!required.has(name)) {
+        value = value.optional();
+      }
+      if (typeof description === 'string' && description.length > 0) {
+        value = value.describe(description);
+      }
+      shape[name] = value;
+    }
+
+    if (Object.keys(shape).length > 0) {
+      return shape;
+    }
+  }
+
   return { value: z.any().optional() };
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function zodForJsonSchemaProperty(schema: Record<string, unknown>): z.ZodTypeAny {
+  const type = Array.isArray(schema.type) ? schema.type.find((item) => item !== 'null') : schema.type;
+
+  if (type === 'string') {
+    let value = z.string();
+    if (typeof schema.minLength === 'number') {
+      value = value.min(schema.minLength);
+    }
+    if (typeof schema.maxLength === 'number') {
+      value = value.max(schema.maxLength);
+    }
+    return value;
+  }
+
+  if (type === 'number' || type === 'integer') {
+    return z.number();
+  }
+
+  if (type === 'boolean') {
+    return z.boolean();
+  }
+
+  return z.any();
 }
 
 export async function discoverAndRegister(server: McpServer, httpClient: Client): Promise<string[]> {
