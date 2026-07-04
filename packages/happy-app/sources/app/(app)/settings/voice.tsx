@@ -31,8 +31,15 @@ export default React.memo(function VoiceSettingsScreen() {
     const [voiceAssistantLanguage] = useSettingMutable('voiceAssistantLanguage');
     const [voiceCustomAgentId, setVoiceCustomAgentId] = useSettingMutable('voiceCustomAgentId');
     const [voiceBypassToken, setVoiceBypassToken] = useSettingMutable('voiceBypassToken');
-    const [voiceAgentIds, setVoiceAgentIds] = useSettingMutable('voiceAgentIds');
+    const [rawVoiceAgentIds, setVoiceAgentIds] = useSettingMutable('voiceAgentIds');
     const [voiceActiveAgentIndex, setVoiceActiveAgentIndex] = useSettingMutable('voiceActiveAgentIndex');
+    // Normalize voiceAgentIds locally — the schema stores an array, so derive
+    // this view once at render time and keep the setter name unchanged for
+    // existing call sites.
+    const voiceAgentIds = React.useMemo(
+        () => (Array.isArray(rawVoiceAgentIds) ? rawVoiceAgentIds : []),
+        [rawVoiceAgentIds],
+    );
     const [voiceUpsellOverride, setVoiceUpsellOverride] = useLocalSettingMutable('voiceUpsellOverride');
     const experiments = useSetting('experiments');
     const devModeEnabled = __DEV__ || useLocalSetting('devModeEnabled');
@@ -325,14 +332,12 @@ export default React.memo(function VoiceSettingsScreen() {
                         );
                     })
                 )}
-                {voiceAgentIds.length > 0 && (
-                    <Item
-                        title={t('settingsVoice.addAgent')}
-                        icon={<Ionicons name="add-circle-outline" size={29} color="#007AFF" />}
-                        onPress={handleAddAgentId}
-                        showChevron={false}
-                    />
-                )}
+                <Item
+                    title={t('settingsVoice.addAgent')}
+                    icon={<Ionicons name="add-circle-outline" size={29} color="#007AFF" />}
+                    onPress={handleAddAgentId}
+                    showChevron={false}
+                />
                 <Item
                     title={t('settingsVoice.bypassToken')}
                     subtitle={t('settingsVoice.bypassTokenSubtitle')}
