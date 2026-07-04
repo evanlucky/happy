@@ -82,6 +82,13 @@ export async function claudeRemoteLauncher(session: Session): Promise<'switch' |
 
     async function doAbort() {
         logger.debug('[remote]: doAbort');
+        // Reject any pending permission/AskUserQuestion requests FIRST, so
+        // the SDK's canCallTool Promise resolves and the turn actually
+        // unwinds. Mirrors Codex's handleAbort ordering (runCodex.ts
+        // abortAll() before client.abortTurn()). Without this, an abort
+        // issued while a permission prompt is open deadlocks — the turn
+        // never settles and queued user messages can't be consumed.
+        permissionHandler.abortPendingRequests('Aborted by user');
         session.onAbort();
         await abort();
     }

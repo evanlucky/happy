@@ -300,6 +300,55 @@ export class PermissionHandler {
     }
 
     /**
+     * Aborts all pending permission/AskUserQuestion requests without
+     * clearing session-level accumulated state (allowedTools,
+     * allowedBash*, permissionMode, responses).
+     *
+     * Used by doAbort() when the user cancels the current turn from the
+     * mobile app. Rejects every outstanding handlePermissionRequest
+     * Promise so the SDK's canCallTool returns immediately and the turn
+     * actually settles — otherwise an abort issued while a permission
+     * prompt is open deadlocks (the turn never ends, queued messages
+     * can't be consumed). Also moves the pending requests to
+     * completedRequests with status 'canceled' so the mobile UI clears.
+     *
+     * Unlike reset(), this preserves prior "Allow for session" /
+     * approved-tool decisions so they survive the cancel.
+     */
+    abortPendingRequests(reason: string = 'Turn aborted'): void {
+        // Reject every pending Promise directly via its stored reject
+        // closure — this unblocks handlePermissionRequest's awaiting
+        // Promise without relying on the SDK abort signal propagating
+        // into canCallTool.
+        for (const [, pending] of this.pendingRequests.entries()) {
+            pending.reject(new Error(reason));
+        }
+        this.pendingRequests.clear();
+
+        // Move all pending requests in agentState to completedRequests
+        // with 'canceled' status so the mobile app's prompt UI clears.
+        this.session.client.updateAgentState((currentState) => {
+            const pendingRequests = currentState.requests || {};
+            const completedRequests = { ...currentState.completedRequests };
+
+            for (const [id, request] of Object.entries(pendingRequests)) {
+                completedRequests[id] = {
+                    ...request,
+                    completedAt: Date.now(),
+                    status: 'canceled',
+                    reason,
+                };
+            }
+
+            return {
+                ...currentState,
+                requests: {},
+                completedRequests,
+            };
+        });
+    }
+
+    /**
      * Resets all state for new sessions
      */
     reset(reason: string = 'Session switched to local mode'): void {
