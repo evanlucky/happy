@@ -1009,7 +1009,13 @@ export const ca: TranslationStructure = {
         friendRequestGeneric: 'Nova sol·licitud d\'amistat',
         friendAccepted: ({ name }: { name: string }) => `Ara ets amic de ${name}`,
         friendAcceptedGeneric: 'Sol·licitud d\'amistat acceptada',
-    }
+    },
+
+    imageViewer: {
+        close: 'Tanca',
+        pinchToZoom: 'Pessiga per ampliar',
+        imageAlt: ({ name }: { name: string }) => `Imatge: ${name}`,
+    },
 } as const;
 
 export type TranslationsCa = typeof ca;

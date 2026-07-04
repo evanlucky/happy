@@ -1010,4 +1010,10 @@ export const zhHant: TranslationStructure = {
         friendAccepted: ({ name }: { name: string }) => `您現在與 ${name} 成為了好友`,
         friendAcceptedGeneric: '好友請求已接受',
     },
+
+    imageViewer: {
+        close: '關閉',
+        pinchToZoom: '雙指捏合縮放',
+        imageAlt: ({ name }: { name: string }) => `圖片:${name}`,
+    },
 } as const;

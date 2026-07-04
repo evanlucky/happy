@@ -1041,6 +1041,12 @@ export const pl: TranslationStructure = {
         friendAcceptedGeneric: 'Zaproszenie do znajomych zaakceptowane',
     },
 
+    imageViewer: {
+        close: 'Zamknij',
+        pinchToZoom: 'Ściśnij, aby powiększyć',
+        imageAlt: ({ name }: { name: string }) => `Obraz: ${name}`,
+    },
+
 } as const;
 
 export type TranslationsPl = typeof pl;

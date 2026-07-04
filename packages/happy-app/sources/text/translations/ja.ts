@@ -1011,5 +1011,11 @@ export const ja: TranslationStructure = {
         friendRequestGeneric: '新しい友達リクエスト',
         friendAccepted: ({ name }: { name: string }) => `${name}さんと友達になりました`,
         friendAcceptedGeneric: '友達リクエストが承認されました',
-    }
+    },
+
+    imageViewer: {
+        close: '閉じる',
+        pinchToZoom: 'ピンチで拡大',
+        imageAlt: ({ name }: { name: string }) => `画像:${name}`,
+    },
 } as const;

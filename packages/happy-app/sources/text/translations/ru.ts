@@ -1040,6 +1040,12 @@ export const ru: TranslationStructure = {
         friendAcceptedGeneric: 'Запрос в друзья принят',
     },
 
+    imageViewer: {
+        close: 'Закрыть',
+        pinchToZoom: 'Сведите пальцы для масштаба',
+        imageAlt: ({ name }: { name: string }) => `Изображение: ${name}`,
+    },
+
 } as const;
 
 export type TranslationsRu = typeof ru;

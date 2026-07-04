@@ -1012,6 +1012,12 @@ export const es: TranslationStructure = {
         friendAcceptedGeneric: 'Solicitud de amistad aceptada',
     },
 
+    imageViewer: {
+        close: 'Cerrar',
+        pinchToZoom: 'Pellizca para ampliar',
+        imageAlt: ({ name }: { name: string }) => `Imagen: ${name}`,
+    },
+
 } as const;
 
 export type TranslationsEs = typeof es;

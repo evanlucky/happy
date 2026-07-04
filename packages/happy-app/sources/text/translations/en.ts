@@ -1026,6 +1026,13 @@ export const en: TranslationStructure = {
         friendAcceptedGeneric: 'Friend request accepted',
     },
 
+    imageViewer: {
+        // Fullscreen image viewer overlay
+        close: 'Close',
+        pinchToZoom: 'Pinch to zoom',
+        imageAlt: ({ name }: { name: string }) => `Image: ${name}`,
+    },
+
 } as const;
 
 export type TranslationsEn = typeof en;

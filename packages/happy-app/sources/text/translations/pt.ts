@@ -1008,7 +1008,13 @@ export const pt: TranslationStructure = {
         friendRequestGeneric: 'Novo pedido de amizade',
         friendAccepted: ({ name }: { name: string }) => `Agora você é amigo de ${name}`,
         friendAcceptedGeneric: 'Pedido de amizade aceito',
-    }
+    },
+
+    imageViewer: {
+        close: 'Fechar',
+        pinchToZoom: 'Pinça para ampliar',
+        imageAlt: ({ name }: { name: string }) => `Imagem: ${name}`,
+    },
 } as const;
 
 export type TranslationsPt = typeof pt;
