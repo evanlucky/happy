@@ -1,48 +1,29 @@
 /**
- * Fullscreen image viewer with pinch-zoom, pan, and single-tap to close.
- *
- * Mounted by ImageViewerProvider at the root layout level. Reuses the
- * already-decrypted `data:` URI produced by `useAttachmentImage` so opening
- * the viewer is instant for images that were already rendered as chat
- * bubbles. The viewer is dismissed by:
- *   - tapping the close button (top right),
- *   - single-tapping the image when it's not zoomed,
- *   - Android / web hardware back (onRequestClose).
- *
- * Implementation note: we deliberately do NOT use react-native-gesture-handler
- * here. Earlier builds wired pinch/pan through `GestureDetector`, but on
- * Android a sibling root-level touch target (Pressable or even the
- * GestureDetector's own host view) silently swallowed the gesture stream,
- * so pinch-zoom never fired. `PanResponder` is RN's built-in responder
- * system and coexists cleanly with `<Pressable>` for the close button,
- * giving us full control over single-touch vs multi-touch disambiguation.
+ * 全屏图片查看器。入口点击、查看器内单击、拖动和双指缩放都走
+ * react-native-gesture-handler，避免 RN Pressable/PanResponder 和聊天
+ * FlatList、Android Modal 之间的 responder 竞争。
  */
 import * as React from 'react';
 import {
-    Animated,
-    Dimensions,
     Modal,
-    PanResponder,
     Pressable,
     View,
     Text,
+    useWindowDimensions,
 } from 'react-native';
+import { Gesture, GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler';
+import Animated, {
+    useAnimatedStyle,
+    useSharedValue,
+    withSpring,
+} from 'react-native-reanimated';
+import { runOnJS } from 'react-native-worklets';
 import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 import { t } from '@/text';
-
-const MIN_SCALE = 1;
-const MAX_SCALE = 5;
-
-/** Distance between two touches. */
-function distance(touches: Array<{ locationX: number; locationY: number }>): number {
-    if (touches.length < 2) return 0;
-    const dx = touches[0].locationX - touches[1].locationX;
-    const dy = touches[0].locationY - touches[1].locationY;
-    return Math.sqrt(dx * dx + dy * dy);
-}
+import { getPanTranslation, getPinchScale, MIN_SCALE } from './ImageViewerGesture';
 
 type ImageViewerProps = {
     uri: string;
@@ -52,121 +33,76 @@ type ImageViewerProps = {
 
 export const ImageViewer = React.memo(function ImageViewer({ uri, name, onClose }: ImageViewerProps) {
     const insets = useSafeAreaInsets();
-    const window = Dimensions.get('window');
+    const window = useWindowDimensions();
+    const scale = useSharedValue(1);
+    const pinchStartScale = useSharedValue(1);
+    const translateX = useSharedValue(0);
+    const translateY = useSharedValue(0);
+    const panStartX = useSharedValue(0);
+    const panStartY = useSharedValue(0);
 
-    // Animated values driving the image transform. We use the classic
-    // Animated.Value API (not Reanimated shared values) so PanResponder —
-    // which speaks Animated natively — can update them on the UI thread
-    // without crossing into a worklet.
-    const scale = React.useRef(new Animated.Value(1)).current;
-    const translateX = React.useRef(new Animated.Value(0)).current;
-    const translateY = React.useRef(new Animated.Value(0)).current;
-
-    // Mutable gesture state. Kept in refs (not state) so PanResponder
-    // callbacks read fresh values without re-subscribing on every render.
-    const stateRef = React.useRef({
-        startScale: 1,
-        startDistance: 0,
-        startTranslateX: 0,
-        startTranslateY: 0,
-        isPinching: false,
-        movedSignificantly: false,
-    });
-
-    const panResponder = React.useMemo(
-        () => PanResponder.create({
-            onStartShouldSetPanResponder: () => true,
-            onMoveShouldSetPanResponder: (_e, gestureState) => {
-                // Claim the responder as soon as the user drags or adds a
-                // second finger. A tiny threshold filters out jitter.
-                return Math.abs(gestureState.dx) > 2 || Math.abs(gestureState.dy) > 2 || stateRef.current.isPinching;
-            },
-            onPanResponderGrant: (event) => {
-                const touches = event.nativeEvent.touches;
-                stateRef.current.movedSignificantly = false;
-                if (touches.length >= 2) {
-                    stateRef.current.isPinching = true;
-                    stateRef.current.startDistance = distance(touches);
-                    stateRef.current.startScale = (scale as any)._value ?? 1;
+    const pinchGesture = React.useMemo(() => (
+        Gesture.Pinch()
+            .onBegin(() => {
+                pinchStartScale.value = scale.value;
+            })
+            .onUpdate((event) => {
+                scale.value = getPinchScale(pinchStartScale.value, event.scale);
+            })
+            .onEnd(() => {
+                if (scale.value <= MIN_SCALE + 0.01) {
+                    scale.value = withSpring(MIN_SCALE, { damping: 18, stiffness: 180 });
+                    translateX.value = withSpring(0, { damping: 18, stiffness: 180 });
+                    translateY.value = withSpring(0, { damping: 18, stiffness: 180 });
                 }
-            },
-            onPanResponderMove: (event, gestureState) => {
-                const touches = event.nativeEvent.touches;
-                const current = stateRef.current;
+            })
+    ), [pinchStartScale, scale, translateX, translateY]);
 
-                if (Math.abs(gestureState.dx) > 4 || Math.abs(gestureState.dy) > 4) {
-                    current.movedSignificantly = true;
-                }
+    const panGesture = React.useMemo(() => (
+        Gesture.Pan()
+            .minDistance(1)
+            .onBegin(() => {
+                panStartX.value = translateX.value;
+                panStartY.value = translateY.value;
+            })
+            .onUpdate((event) => {
+                const next = getPanTranslation({
+                    scale: scale.value,
+                    startTranslateX: panStartX.value,
+                    startTranslateY: panStartY.value,
+                    translationX: event.translationX,
+                    translationY: event.translationY,
+                });
+                translateX.value = next.x;
+                translateY.value = next.y;
+            })
+    ), [panStartX, panStartY, scale, translateX, translateY]);
 
-                if (touches.length >= 2) {
-                    // Pinch to zoom. Compare current finger distance to the
-                    // distance captured at gesture start.
-                    const d = distance(touches);
-                    if (current.startDistance > 0) {
-                        const ratio = d / current.startDistance;
-                        const next = Math.max(MIN_SCALE, Math.min(MAX_SCALE, current.startScale * ratio));
-                        scale.setValue(next);
-                    }
+    const tapGesture = React.useMemo(() => (
+        Gesture.Tap()
+            .maxDistance(8)
+            .onEnd(() => {
+                if (scale.value > MIN_SCALE + 0.05) {
+                    scale.value = withSpring(MIN_SCALE, { damping: 18, stiffness: 180 });
+                    translateX.value = withSpring(0, { damping: 18, stiffness: 180 });
+                    translateY.value = withSpring(0, { damping: 18, stiffness: 180 });
                     return;
                 }
+                runOnJS(onClose)();
+            })
+    ), [onClose, scale, translateX, translateY]);
 
-                // Single-finger pan — only meaningful once zoomed in.
-                const currentScale = (scale as any)._value ?? 1;
-                if (currentScale > MIN_SCALE) {
-                    if (!current.isPinching) {
-                        // Snapshot the translation baseline on the first pan
-                        // move after a pinch so dragging continues smoothly.
-                        current.startTranslateX = (translateX as any)._value - gestureState.dx;
-                        current.startTranslateY = (translateY as any)._value - gestureState.dy;
-                        current.isPinching = true;
-                    }
-                    translateX.setValue(current.startTranslateX + gestureState.dx);
-                    translateY.setValue(current.startTranslateY + gestureState.dy);
-                }
-            },
-            onPanResponderRelease: () => {
-                const current = stateRef.current;
-                const wasPinching = current.isPinching;
-                const moved = current.movedSignificantly;
-                current.isPinching = false;
-                current.movedSignificantly = false;
-                const currentScale = (scale as any)._value ?? 1;
-
-                // If the user let go below 1x, spring back to 1x and recenter.
-                if (currentScale < MIN_SCALE + 0.01) {
-                    Animated.parallel([
-                        Animated.spring(scale, { toValue: MIN_SCALE, useNativeDriver: true, friction: 7 }),
-                        Animated.spring(translateX, { toValue: 0, useNativeDriver: true, friction: 7 }),
-                        Animated.spring(translateY, { toValue: 0, useNativeDriver: true, friction: 7 }),
-                    ]).start();
-                    return;
-                }
-
-                // A clean tap (no pinch, no real movement) closes the viewer
-                // — but only at 1x. Zoomed-in tap just resets to 1x.
-                if (!wasPinching && !moved) {
-                    if (currentScale > MIN_SCALE + 0.05) {
-                        Animated.parallel([
-                            Animated.spring(scale, { toValue: MIN_SCALE, useNativeDriver: true, friction: 7 }),
-                            Animated.spring(translateX, { toValue: 0, useNativeDriver: true, friction: 7 }),
-                            Animated.spring(translateY, { toValue: 0, useNativeDriver: true, friction: 7 }),
-                        ]).start();
-                    } else {
-                        onClose();
-                    }
-                }
-            },
-            onPanResponderTerminationRequest: () => false,
-        }),
-        [scale, translateX, translateY, onClose],
+    const imageGesture = React.useMemo(
+        () => Gesture.Simultaneous(pinchGesture, panGesture, tapGesture),
+        [pinchGesture, panGesture, tapGesture],
     );
 
-    const animatedImageStyle = React.useMemo(
+    const animatedImageStyle = useAnimatedStyle(
         () => ({
             transform: [
-                { translateX: translateX as any },
-                { translateY: translateY as any },
-                { scale: scale as any },
+                { translateX: translateX.value },
+                { translateY: translateY.value },
+                { scale: scale.value },
             ],
         }),
         [scale, translateX, translateY],
@@ -180,31 +116,27 @@ export const ImageViewer = React.memo(function ImageViewer({ uri, name, onClose 
             statusBarTranslucent={true}
             onRequestClose={onClose}
         >
-            <View style={styles.root}>
-                {/* PanResponder owns the full screen — pinch, pan, and tap
-                    are all handled by it. No sibling <Pressable absoluteFill>
-                    so there's nothing to fight for the touch stream. */}
-                <Animated.View
-                    style={StyleSheet.absoluteFill}
-                    {...panResponder.panHandlers}
-                >
+            <GestureHandlerRootView style={styles.root}>
+                <GestureDetector gesture={imageGesture}>
                     <Animated.View
-                        style={[styles.imageContainer, animatedImageStyle, StyleSheet.absoluteFill]}
+                        collapsable={false}
+                        style={StyleSheet.absoluteFill}
                     >
-                        <Image
-                            source={{ uri }}
-                            style={{ width: window.width, height: window.height }}
-                            contentFit="contain"
-                            transition={150}
-                            pointerEvents="none"
-                            accessibilityLabel={t('imageViewer.imageAlt', { name })}
-                        />
+                        <Animated.View
+                            style={[styles.imageContainer, animatedImageStyle, StyleSheet.absoluteFill]}
+                        >
+                            <Image
+                                source={{ uri }}
+                                style={{ width: window.width, height: window.height }}
+                                contentFit="contain"
+                                transition={150}
+                                pointerEvents="none"
+                                accessibilityLabel={t('imageViewer.imageAlt', { name })}
+                            />
+                        </Animated.View>
                     </Animated.View>
-                </Animated.View>
+                </GestureDetector>
 
-                {/* Close button sits above the gesture layer. pointerEvents
-                    on the wrapper is box-none so only the button consumes
-                    taps, letting PanResponder see everything else. */}
                 <View style={styles.topBar} pointerEvents="box-none">
                     <View style={{ height: insets.top }} />
                     <View style={styles.topBarInner}>
@@ -227,7 +159,7 @@ export const ImageViewer = React.memo(function ImageViewer({ uri, name, onClose 
                     <Text style={styles.caption} numberOfLines={1}>{name}</Text>
                     <Text style={styles.hint}>{t('imageViewer.pinchToZoom')}</Text>
                 </View>
-            </View>
+            </GestureHandlerRootView>
         </Modal>
     );
 });
