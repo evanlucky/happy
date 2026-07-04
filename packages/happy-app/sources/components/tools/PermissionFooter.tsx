@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { View, Text, TouchableOpacity, ActivityIndicator, StyleSheet, Platform } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { sessionAbort, sessionAllow, sessionDeny } from '@/sync/ops';
+import { sessionAllow, sessionDeny } from '@/sync/ops';
 import { useUnistyles } from 'react-native-unistyles';
 import { storage } from '@/sync/storage';
 import { t } from '@/text';
@@ -135,31 +135,12 @@ export const PermissionFooter: React.FC<PermissionFooterProps> = ({ permission, 
     
     const handleCodexAbort = async () => {
         if (permission.status !== 'pending' || loadingButton !== null || loadingForSession) return;
-
+        
         setLoadingButton('abort');
         try {
             await sessionDeny(sessionId, permission.id, undefined, undefined, 'abort');
         } catch (error) {
             console.error('Failed to abort permission:', error);
-        } finally {
-            setLoadingButton(null);
-        }
-    };
-
-    // Claude-only: abort the entire session turn (vs. deny this single
-    // request). Lets the user redirect the agent after the RPC reaches
-    // claudeRemoteLauncher.doAbort(), which calls
-    // permissionHandler.abortPendingRequests() before tearing down the
-    // turn. Codex uses sessionDeny('abort') instead — its runCodex.ts
-    // handleAbort is already correct, so we don't change that flow.
-    const handleClaudeAbort = async () => {
-        if (permission.status !== 'pending' || loadingButton !== null || loadingAllEdits || loadingBypass || loadingForSession) return;
-
-        setLoadingButton('abort');
-        try {
-            await sessionAbort(sessionId);
-        } catch (error) {
-            console.error('Failed to abort session:', error);
         } finally {
             setLoadingButton(null);
         }
@@ -542,37 +523,6 @@ export const PermissionFooter: React.FC<PermissionFooterProps> = ({ permission, 
                                 isDenied && styles.buttonTextSelected
                             ]} numberOfLines={1} ellipsizeMode="tail">
                                 {t('claude.permissions.noTellClaude')}
-                            </Text>
-                        </View>
-                    )}
-                </TouchableOpacity>
-
-                {/* Claude: "Cancel and interrupt" — abort the entire agent turn
-                    (vs. deny this single request). Mirrors ESC behavior on the
-                    local CLI. Shown only while the permission is pending; once
-                    the abort RPC lands the request is canceled server-side and
-                    the buttons collapse to the inactive state via
-                    permission.status. */}
-                <TouchableOpacity
-                    style={[
-                        styles.button,
-                        isPending && styles.buttonDeny,
-                    ]}
-                    onPress={handleClaudeAbort}
-                    disabled={!isPending || loadingButton !== null || loadingAllEdits || loadingBypass || loadingForSession}
-                    activeOpacity={isPending ? 0.7 : 1}
-                >
-                    {loadingButton === 'abort' && isPending ? (
-                        <View style={[styles.buttonContent, { width: 40, height: 20, justifyContent: 'center' }]}>
-                            <ActivityIndicator size={Platform.OS === 'ios' ? "small" : 14 as any} color={styles.loadingIndicatorDeny.color} />
-                        </View>
-                    ) : (
-                        <View style={styles.buttonContent}>
-                            <Text style={[
-                                styles.buttonText,
-                                isPending && styles.buttonTextDeny,
-                            ]} numberOfLines={1} ellipsizeMode="tail">
-                                {t('claude.permissions.cancelInterrupt')}
                             </Text>
                         </View>
                     )}

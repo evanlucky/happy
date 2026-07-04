@@ -565,7 +565,6 @@ export const zhHant: TranslationStructure = {
         },
         askUserQuestion: {
             submit: '提交答案',
-            cancel: '取消',
             multipleQuestions: ({ count }: { count: number }) => `${count} 個問題`,
             other: '其他',
             otherDescription: '輸入您自己的答案',
@@ -876,7 +875,6 @@ export const zhHant: TranslationStructure = {
             yesAllowEverything: '是，允許本次工作階段的所有操作',
             yesForTool: '是，不再詢問此工具',
             noTellClaude: '否，並告訴 Claude 該如何不同地操作',
-            cancelInterrupt: '取消並中斷',
         }
     },
 
@@ -1011,11 +1009,5 @@ export const zhHant: TranslationStructure = {
         friendRequestGeneric: '新的好友請求',
         friendAccepted: ({ name }: { name: string }) => `您現在與 ${name} 成為了好友`,
         friendAcceptedGeneric: '好友請求已接受',
-    },
-
-    imageViewer: {
-        close: '關閉',
-        pinchToZoom: '雙指捏合縮放',
-        imageAlt: ({ name }: { name: string }) => `圖片:${name}`,
     },
 } as const;

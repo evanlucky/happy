@@ -598,7 +598,6 @@ export const ru: TranslationStructure = {
         },
         askUserQuestion: {
             submit: 'Отправить ответ',
-            cancel: 'Отмена',
             multipleQuestions: ({ count }: { count: number }) => `${count} ${plural({ count, one: 'вопрос', few: 'вопроса', many: 'вопросов' })}`,
             other: 'Другое',
             otherDescription: 'Введите свой ответ',
@@ -880,7 +879,6 @@ export const ru: TranslationStructure = {
             yesAllowEverything: 'Да, разрешить всё в этой сессии',
             yesForTool: 'Да, больше не спрашивать для этого инструмента',
             noTellClaude: 'Нет, дать обратную связь',
-            cancelInterrupt: 'Отменить и прервать',
         }
     },
 
@@ -1040,12 +1038,6 @@ export const ru: TranslationStructure = {
         friendRequestGeneric: 'Новый запрос в друзья',
         friendAccepted: ({ name }: { name: string }) => `Вы теперь друзья с ${name}`,
         friendAcceptedGeneric: 'Запрос в друзья принят',
-    },
-
-    imageViewer: {
-        close: 'Закрыть',
-        pinchToZoom: 'Сведите пальцы для масштаба',
-        imageAlt: ({ name }: { name: string }) => `Изображение: ${name}`,
     },
 
 } as const;

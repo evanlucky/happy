@@ -3,7 +3,7 @@ import { View, Text, TouchableOpacity, ActivityIndicator } from 'react-native';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 import { ToolViewProps } from './_all';
 import { ToolSectionView } from '../ToolSectionView';
-import { sessionAbort, sessionAllow } from '@/sync/ops';
+import { sessionAllow } from '@/sync/ops';
 import { t } from '@/text';
 import { Ionicons } from '@expo/vector-icons';
 
@@ -125,24 +125,6 @@ const styles = StyleSheet.create((theme) => ({
         gap: 12,
         marginTop: 8,
         justifyContent: 'flex-end',
-    },
-    cancelButton: {
-        backgroundColor: 'transparent',
-        paddingHorizontal: 20,
-        paddingVertical: 12,
-        borderRadius: 8,
-        borderWidth: 1,
-        borderColor: theme.colors.textDestructive,
-        flexDirection: 'row',
-        alignItems: 'center',
-        justifyContent: 'center',
-        gap: 6,
-        minHeight: 44, // Minimum touch target for mobile
-    },
-    cancelButtonText: {
-        color: theme.colors.textDestructive,
-        fontSize: 14,
-        fontWeight: '600',
     },
     submitButton: {
         backgroundColor: theme.colors.button.primary.background,
@@ -266,22 +248,6 @@ export const AskUserQuestionView = React.memo<ToolViewProps>(({ tool, sessionId 
         }
     }, [sessionId, questions, selections, allQuestionsAnswered, isSubmitting, tool.permission?.id]);
 
-    const [isCancelling, setIsCancelling] = React.useState(false);
-    const handleCancel = React.useCallback(async () => {
-        if (!sessionId || isCancelling) return;
-        setIsCancelling(true);
-        // Switch to submitted view immediately so the buttons can't be re-tapped
-        // while the abort RPC is in flight (mirrors the submit HACK above).
-        setIsSubmitted(true);
-        try {
-            await sessionAbort(sessionId);
-        } catch (error) {
-            console.error('Failed to abort session:', error);
-        } finally {
-            setIsCancelling(false);
-        }
-    }, [sessionId, isCancelling]);
-
     // Show submitted state
     if (isSubmitted || tool.state === 'completed') {
         return (
@@ -370,26 +336,11 @@ export const AskUserQuestionView = React.memo<ToolViewProps>(({ tool, sessionId 
                     <View style={styles.actionsContainer}>
                         <TouchableOpacity
                             style={[
-                                styles.cancelButton,
-                                (isSubmitting || isCancelling) && styles.submitButtonDisabled,
-                            ]}
-                            onPress={handleCancel}
-                            disabled={isSubmitting || isCancelling}
-                            activeOpacity={0.7}
-                        >
-                            {isCancelling ? (
-                                <ActivityIndicator size="small" color={theme.colors.textDestructive} />
-                            ) : (
-                                <Text style={styles.cancelButtonText}>{t('tools.askUserQuestion.cancel')}</Text>
-                            )}
-                        </TouchableOpacity>
-                        <TouchableOpacity
-                            style={[
                                 styles.submitButton,
-                                (!allQuestionsAnswered || isSubmitting || isCancelling) && styles.submitButtonDisabled,
+                                (!allQuestionsAnswered || isSubmitting) && styles.submitButtonDisabled,
                             ]}
                             onPress={handleSubmit}
-                            disabled={!allQuestionsAnswered || isSubmitting || isCancelling}
+                            disabled={!allQuestionsAnswered || isSubmitting}
                             activeOpacity={0.7}
                         >
                             {isSubmitting ? (

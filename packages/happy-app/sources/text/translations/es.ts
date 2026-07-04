@@ -582,7 +582,6 @@ export const es: TranslationStructure = {
         },
         askUserQuestion: {
             submit: 'Enviar respuesta',
-            cancel: 'Cancelar',
             multipleQuestions: ({ count }: { count: number }) => `${count} ${plural({ count, singular: 'pregunta', plural: 'preguntas' })}`,
             other: 'Otro',
             otherDescription: 'Escribe tu propia respuesta',
@@ -876,7 +875,6 @@ export const es: TranslationStructure = {
             yesAllowEverything: 'Sí, permitir todo durante esta sesión',
             yesForTool: 'Sí, no volver a preguntar para esta herramienta',
             noTellClaude: 'No, proporcionar comentarios',
-            cancelInterrupt: 'Cancelar e interrumpir',
         }
     },
 
@@ -1012,12 +1010,6 @@ export const es: TranslationStructure = {
         friendRequestGeneric: 'Nueva solicitud de amistad',
         friendAccepted: ({ name }: { name: string }) => `Ahora eres amigo de ${name}`,
         friendAcceptedGeneric: 'Solicitud de amistad aceptada',
-    },
-
-    imageViewer: {
-        close: 'Cerrar',
-        pinchToZoom: 'Pellizca para ampliar',
-        imageAlt: ({ name }: { name: string }) => `Imagen: ${name}`,
     },
 
 } as const;

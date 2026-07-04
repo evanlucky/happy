@@ -538,7 +538,6 @@ export const it: TranslationStructure = {
         },
         askUserQuestion: {
             submit: 'Invia risposta',
-            cancel: 'Annulla',
             multipleQuestions: ({ count }: { count: number }) => `${count} ${plural({ count, singular: 'domanda', plural: 'domande' })}`,
             other: 'Altro',
             otherDescription: 'Scrivi la tua risposta',
@@ -874,7 +873,6 @@ export const it: TranslationStructure = {
             yesAllowEverything: 'Sì, consenti tutto durante questa sessione',
             yesForTool: 'Sì, non chiedere più per questo strumento',
             noTellClaude: 'No, fornisci feedback',
-            cancelInterrupt: 'Annulla e interrompi',
         }
     },
 
@@ -1010,13 +1008,7 @@ export const it: TranslationStructure = {
         friendRequestGeneric: 'Nuova richiesta di amicizia',
         friendAccepted: ({ name }: { name: string }) => `Ora sei amico di ${name}`,
         friendAcceptedGeneric: 'Richiesta di amicizia accettata',
-    },
-
-    imageViewer: {
-        close: 'Chiudi',
-        pinchToZoom: 'Pizzica per ingrandire',
-        imageAlt: ({ name }: { name: string }) => `Immagine: ${name}`,
-    },
+    }
 } as const;
 
 export type TranslationsIt = typeof it;
