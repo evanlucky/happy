@@ -15,7 +15,6 @@ import { configuration } from '@/configuration';
 import packageJson from '../../package.json';
 import { MessageQueue2, type PendingAttachment } from '@/utils/MessageQueue2';
 import { projectPath } from '@/projectPath';
-import { join } from 'node:path';
 import { createSessionMetadata } from '@/utils/createSessionMetadata';
 import { startHappyServer } from '@/claude/utils/startHappyServer';
 import { MessageBuffer } from "@/ui/ink/messageBuffer";
@@ -46,6 +45,7 @@ import {
     hashCodexEnhancedMode,
     type CodexEnhancedMode,
 } from './codexPrompt';
+import { buildHappyMcpServers } from './happyMcpServerConfig';
 import { discoverCodexSkillCommands } from './codexSkills';
 import {
     codexGoalActionCapabilities,
@@ -790,17 +790,14 @@ export async function runCodex(opts: {
     const happyServer = await startHappyServer(session, {
         getAgentContext: () => ({ turn: client.turnId, codexItemId: null, claudeUuid: null }),
     });
-    // Launch the bridge via `node <path>` (rather than relying on the .mjs shebang)
-    // so it works on Windows, where Windows can't execute shebang scripts directly.
-    // codex would otherwise fail to start the MCP server, the change_title tool would
-    // not be visible to the model, and the model would improvise with shell echoes.
-    const bridgeEntrypoint = join(projectPath(), 'bin', 'happy-mcp.mjs');
-    const mcpServers = {
-        happy: {
-            command: process.execPath,
-            args: ['--no-warnings', '--no-deprecation', bridgeEntrypoint, '--url', happyServer.url]
-        }
-    } as const;
+    // Launch the real bridge entrypoint via `node <path>` so it works on
+    // Windows and does not hit the bin wrapper's dynamic-import path, which
+    // exits before starting the STDIO MCP server.
+    const mcpServers = buildHappyMcpServers({
+        projectRoot: projectPath(),
+        nodePath: process.execPath,
+        happyServerUrl: happyServer.url,
+    });
     let first = true;
     let appendSystemPromptInjected = false;
 
