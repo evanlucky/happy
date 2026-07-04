@@ -16,6 +16,7 @@ import { Octicons } from '@expo/vector-icons';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 import { Modal } from '@/modal';
 import { useSessionQuickActions } from '@/hooks/useSessionQuickActions';
+import { CHAT_LIST_KEYBOARD_SHOULD_PERSIST_TAPS } from './ChatListKeyboard';
 
 const SCROLL_THRESHOLD = 300;
 
@@ -324,7 +325,7 @@ const ChatListInternal = React.memo((props: {
                     minIndexForVisible: 1,
                     autoscrollToTopThreshold: 50,
                 }}
-                keyboardShouldPersistTaps="handled"
+                keyboardShouldPersistTaps={CHAT_LIST_KEYBOARD_SHOULD_PERSIST_TAPS}
                 keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'none'}
                 renderItem={renderItem}
                 onScroll={handleScroll}
