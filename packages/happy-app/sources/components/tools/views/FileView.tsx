@@ -8,7 +8,8 @@
  * ratio is used until the actual image lands and contentFit shows it.
  */
 import * as React from 'react';
-import { View, Text, Pressable } from 'react-native';
+import { View, Text, Pressable, Platform } from 'react-native';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
@@ -17,6 +18,7 @@ import { z } from 'zod';
 import { useAttachmentImage } from '@/hooks/useAttachmentImage';
 import { useImageViewer } from '@/components/ImageViewer';
 import { thumbhashToDataUri } from '@/utils/thumbhash';
+import { getOpenableAttachmentImageUri, openAttachmentImageViewer } from './FileViewOpen';
 
 const fileInputSchema = z.object({
     ref: z.string(),
@@ -65,31 +67,67 @@ export const FileView = React.memo<ToolViewProps>(({ tool, sessionId }) => {
         displayH = MAX_IMAGE_HEIGHT;
         displayW = displayH * aspect;
     }
+    const openUri = getOpenableAttachmentImageUri(uri, placeholder);
+    const handleOpen = React.useCallback(() => {
+        openAttachmentImageViewer({ uri, placeholder, name, showImage });
+    }, [uri, placeholder, name, showImage]);
+    const tapGesture = React.useMemo(() => (
+        Gesture.Tap()
+            .enabled(Boolean(openUri))
+            .hitSlop(4)
+            .maxDistance(12)
+            .onEnd((_event, success) => {
+                if (success) {
+                    handleOpen();
+                }
+            })
+            .runOnJS(true)
+    ), [openUri, handleOpen]);
+
+    const imageContent = (
+        <View
+            collapsable={false}
+            style={[styles.inlineWrapper, { borderColor: theme.colors.divider }]}
+        >
+            <Image
+                source={uri ? { uri } : undefined}
+                placeholder={placeholder}
+                style={[{ width: displayW, height: displayH }, styles.inlineImage]}
+                contentFit="cover"
+                transition={150}
+            />
+            {error && !uri && (
+                <View style={[styles.errorOverlay, { backgroundColor: theme.colors.surfaceHigh }]}>
+                    <Ionicons name="alert-circle-outline" size={20} color={theme.colors.textSecondary} />
+                </View>
+            )}
+        </View>
+    );
 
     return (
         <View style={styles.inlineContainer}>
-            <Pressable
-                onPress={() => { if (uri) showImage({ uri, name }); }}
-                disabled={!uri}
-                accessibilityRole="imagebutton"
-                accessibilityLabel={name}
-                hitSlop={4}
-            >
-                <View style={[styles.inlineWrapper, { borderColor: theme.colors.divider }]}>
-                    <Image
-                        source={uri ? { uri } : undefined}
-                        placeholder={placeholder}
-                        style={[{ width: displayW, height: displayH }, styles.inlineImage]}
-                        contentFit="cover"
-                        transition={150}
-                    />
-                    {error && !uri && (
-                        <View style={[styles.errorOverlay, { backgroundColor: theme.colors.surfaceHigh }]}>
-                            <Ionicons name="alert-circle-outline" size={20} color={theme.colors.textSecondary} />
-                        </View>
-                    )}
-                </View>
-            </Pressable>
+            {Platform.OS === 'web' ? (
+                <Pressable
+                    onPress={handleOpen}
+                    disabled={!openUri}
+                    accessibilityRole="imagebutton"
+                    accessibilityLabel={name}
+                    hitSlop={4}
+                >
+                    {imageContent}
+                </Pressable>
+            ) : (
+                <GestureDetector gesture={tapGesture}>
+                    <View
+                        collapsable={false}
+                        accessible
+                        accessibilityRole="imagebutton"
+                        accessibilityLabel={name}
+                    >
+                        {imageContent}
+                    </View>
+                </GestureDetector>
+            )}
             <Text style={[styles.filename, { color: theme.colors.textSecondary }]} numberOfLines={1}>{name}</Text>
         </View>
     );
