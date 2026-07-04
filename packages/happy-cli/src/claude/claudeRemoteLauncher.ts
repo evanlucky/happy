@@ -119,9 +119,22 @@ export async function claudeRemoteLauncher(session: Session): Promise<'switch' |
     // 'canceled' so the UI reflects what actually happened.
     permissionHandler.reset('Previous CLI process exited before responding');
 
-    // Create outgoing message queue
+    // Create outgoing message queue. We use the FromLocalTranscript
+    // variant (instead of the sync sendClaudeSessionMessage) so the
+    // real-time SDK path also runs the "scan assistant text for image
+    // paths and upload to phone" pipeline — previously this only fired
+    // on sessionScanner replay, leaving live sessions missing any image
+    // Claude wrote to disk and mentioned in text. The async send is
+    // awaited inside OutgoingMessageQueue's drain lock so envelope order
+    // (close-turn → user file → mapper → agent file) is preserved
+    // across rows. The .catch prevents a single bad row from stalling
+    // the queue indefinitely.
     const messageQueue = new OutgoingMessageQueue(
-        (logMessage) => session.client.sendClaudeSessionMessage(logMessage)
+        (logMessage) => session.client
+            .sendClaudeSessionMessageFromLocalTranscript(logMessage)
+            .catch((error) => {
+                logger.debug('[remote] sendClaudeSessionMessageFromLocalTranscript failed', error);
+            }),
     );
 
     // Set up callback to release delayed messages when permission is requested

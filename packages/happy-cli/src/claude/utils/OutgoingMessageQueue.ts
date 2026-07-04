@@ -9,7 +9,7 @@ import { AsyncLock } from '@/utils/lock';
 
 interface QueueItem {
     id: number;                    // Incremental ID for ordering
-    logMessage: any;               
+    logMessage: any;
     delayed: boolean;              // Whether this message should be delayed
     delayMs: number;               // Delay duration (e.g., 250ms)
     toolCallIds?: string[];        // Tool calls to track for early release
@@ -17,14 +17,24 @@ interface QueueItem {
     sent: boolean;                 // Whether message has been sent
 }
 
+// sendFunction may return a Promise so async handlers (e.g. the Claude
+// "scan assistant text for image paths and upload" pipeline, which awaits
+// per-row uploads) can hold the queue's drain step until their entire
+// envelope batch has landed in the outbox. The lock around processQueue
+// keeps the queue strictly id-ordered; awaiting the send inside the lock
+// guarantees row N's mapper + uploads + invalidate all complete before
+// row N+1 starts, so the server receives envelopes in the exact order
+// they were enqueued.
+export type OutgoingSendFunction = (message: any) => void | Promise<void>;
+
 export class OutgoingMessageQueue {
     private queue: QueueItem[] = [];
     private nextId = 1;
     private lock = new AsyncLock();
     private processTimer?: NodeJS.Timeout;
     private delayTimers = new Map<number, NodeJS.Timeout>();
-    
-    constructor(private sendFunction: (message: any) => void) {}
+
+    constructor(private sendFunction: OutgoingSendFunction) {}
     
     /**
      * Add message to queue
@@ -106,27 +116,31 @@ export class OutgoingMessageQueue {
      * Process queue - send messages in ID order that are released
      * (Internal implementation without lock)
      */
-    private processQueueInternal(): void {
+    private async processQueueInternal(): Promise<void> {
         // Sort by ID to ensure order
         this.queue.sort((a, b) => a.id - b.id);
-        
+
         // Process from front of queue
         while (this.queue.length > 0) {
             const item = this.queue[0];
-            
+
             // If not released yet, stop processing (maintain order)
             if (!item.released) {
                 break;
             }
-            
-            // Send if not already sent
+
+            // Send if not already sent. Awaiting here means an async
+            // sendFunction (e.g. one that uploads image attachments and
+            // then triggers a debounced outbox flush) finishes its entire
+            // envelope batch before the next row's send begins, so the
+            // outbox and the server receive envelopes in id order.
             if (!item.sent) {
                 if (item.logMessage.type !== 'system') {
-                    this.sendFunction(item.logMessage);
+                    await this.sendFunction(item.logMessage);
                 }
                 item.sent = true;
             }
-            
+
             // Remove from queue
             this.queue.shift();
         }
@@ -151,14 +165,15 @@ export class OutgoingMessageQueue {
                 clearTimeout(timer);
             }
             this.delayTimers.clear();
-            
+
             // Mark all as released
             for (const item of this.queue) {
                 item.released = true;
             }
-            
-            // Process everything - use internal method since we already have the lock
-            this.processQueueInternal();
+
+            // Process everything - await so the in-flight async
+            // sendFunction has time to finish before flush() resolves.
+            await this.processQueueInternal();
         });
     }
     
