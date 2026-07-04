@@ -583,6 +583,7 @@ export const zhHans: TranslationStructure = {
         },
         askUserQuestion: {
             submit: '提交答案',
+            cancel: '取消',
             multipleQuestions: ({ count }: { count: number }) => `${count} 个问题`,
             other: '其他',
             otherDescription: '输入您自己的答案',
@@ -876,6 +877,7 @@ export const zhHans: TranslationStructure = {
             yesAllowEverything: '是，允许本次会话的所有操作',
             yesForTool: '是，不再询问此工具',
             noTellClaude: '否，提供反馈',
+            cancelInterrupt: '取消并中断',
         }
     },
 
@@ -1010,5 +1012,11 @@ export const zhHans: TranslationStructure = {
         friendRequestGeneric: '新的好友请求',
         friendAccepted: ({ name }: { name: string }) => `您现在与 ${name} 成为了好友`,
         friendAcceptedGeneric: '好友请求已接受',
-    }
+    },
+
+    imageViewer: {
+        close: '关闭',
+        pinchToZoom: '双指捏合缩放',
+        imageAlt: ({ name }: { name: string }) => `图片:${name}`,
+    },
 } as const;

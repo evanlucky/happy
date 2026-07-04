@@ -541,6 +541,7 @@ export const ja: TranslationStructure = {
         },
         askUserQuestion: {
             submit: '回答を送信',
+            cancel: 'キャンセル',
             multipleQuestions: ({ count }: { count: number }) => `${count}件の質問`,
             other: 'その他',
             otherDescription: '自分の回答を入力',
@@ -876,6 +877,7 @@ export const ja: TranslationStructure = {
             yesAllowEverything: 'はい、このセッション中のすべてを許可',
             yesForTool: "はい、このツールについては確認しない",
             noTellClaude: 'いいえ、フィードバックを提供',
+            cancelInterrupt: 'キャンセルして中断',
         }
     },
 
@@ -1011,5 +1013,11 @@ export const ja: TranslationStructure = {
         friendRequestGeneric: '新しい友達リクエスト',
         friendAccepted: ({ name }: { name: string }) => `${name}さんと友達になりました`,
         friendAcceptedGeneric: '友達リクエストが承認されました',
-    }
+    },
+
+    imageViewer: {
+        close: '閉じる',
+        pinchToZoom: 'ピンチで拡大',
+        imageAlt: ({ name }: { name: string }) => `画像:${name}`,
+    },
 } as const;

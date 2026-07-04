@@ -598,6 +598,7 @@ export const pl: TranslationStructure = {
         },
         askUserQuestion: {
             submit: 'Wyślij odpowiedź',
+            cancel: 'Anuluj',
             multipleQuestions: ({ count }: { count: number }) => `${count} ${plural({ count, one: 'pytanie', few: 'pytania', many: 'pytań' })}`,
             other: 'Inne',
             otherDescription: 'Wpisz własną odpowiedź',
@@ -891,6 +892,7 @@ export const pl: TranslationStructure = {
             yesAllowEverything: 'Tak, zezwól na wszystko podczas tej sesji',
             yesForTool: 'Tak, nie pytaj ponownie dla tego narzędzia',
             noTellClaude: 'Nie, przekaż opinię',
+            cancelInterrupt: 'Anuluj i przerwij',
         }
     },
 
@@ -1039,6 +1041,12 @@ export const pl: TranslationStructure = {
         friendRequestGeneric: 'Nowe zaproszenie do znajomych',
         friendAccepted: ({ name }: { name: string }) => `Jesteś teraz znajomym z ${name}`,
         friendAcceptedGeneric: 'Zaproszenie do znajomych zaakceptowane',
+    },
+
+    imageViewer: {
+        close: 'Zamknij',
+        pinchToZoom: 'Ściśnij, aby powiększyć',
+        imageAlt: ({ name }: { name: string }) => `Obraz: ${name}`,
     },
 
 } as const;

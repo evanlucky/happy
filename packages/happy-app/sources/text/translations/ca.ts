@@ -582,6 +582,7 @@ export const ca: TranslationStructure = {
         },
         askUserQuestion: {
             submit: 'Envia resposta',
+            cancel: 'Cancel·la',
             multipleQuestions: ({ count }: { count: number }) => `${count} ${plural({ count, singular: 'pregunta', plural: 'preguntes' })}`,
             other: 'Altres',
             otherDescription: 'Escriu la teva pròpia resposta',
@@ -875,6 +876,7 @@ export const ca: TranslationStructure = {
             yesAllowEverything: 'Sí, permet-ho tot durant aquesta sessió',
             yesForTool: 'Sí, no tornis a preguntar per aquesta eina',
             noTellClaude: 'No, proporciona comentaris',
+            cancelInterrupt: 'Cancel·la i interromp',
         }
     },
 
@@ -1009,7 +1011,13 @@ export const ca: TranslationStructure = {
         friendRequestGeneric: 'Nova sol·licitud d\'amistat',
         friendAccepted: ({ name }: { name: string }) => `Ara ets amic de ${name}`,
         friendAcceptedGeneric: 'Sol·licitud d\'amistat acceptada',
-    }
+    },
+
+    imageViewer: {
+        close: 'Tanca',
+        pinchToZoom: 'Pessiga per ampliar',
+        imageAlt: ({ name }: { name: string }) => `Imatge: ${name}`,
+    },
 } as const;
 
 export type TranslationsCa = typeof ca;

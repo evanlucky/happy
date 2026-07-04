@@ -579,6 +579,7 @@ export const en: TranslationStructure = {
         },
         askUserQuestion: {
             submit: 'Submit Answer',
+            cancel: 'Cancel',
             multipleQuestions: ({ count }: { count: number }) => `${count} questions`,
             other: 'Other',
             otherDescription: 'Type your own answer',
@@ -889,6 +890,7 @@ export const en: TranslationStructure = {
             yesAllowEverything: 'Yes, allow everything during this session',
             yesForTool: "Yes, don't ask again for this tool",
             noTellClaude: 'No, and provide feedback',
+            cancelInterrupt: 'Cancel and interrupt',
         }
     },
 
@@ -1024,6 +1026,13 @@ export const en: TranslationStructure = {
         friendRequestGeneric: 'New friend request',
         friendAccepted: ({ name }: { name: string }) => `You are now friends with ${name}`,
         friendAcceptedGeneric: 'Friend request accepted',
+    },
+
+    imageViewer: {
+        // Fullscreen image viewer overlay
+        close: 'Close',
+        pinchToZoom: 'Pinch to zoom',
+        imageAlt: ({ name }: { name: string }) => `Image: ${name}`,
     },
 
 } as const;

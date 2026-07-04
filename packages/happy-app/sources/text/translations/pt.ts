@@ -581,6 +581,7 @@ export const pt: TranslationStructure = {
         },
         askUserQuestion: {
             submit: 'Enviar resposta',
+            cancel: 'Cancelar',
             multipleQuestions: ({ count }: { count: number }) => `${count} ${plural({ count, singular: 'pergunta', plural: 'perguntas' })}`,
             other: 'Outro',
             otherDescription: 'Digite sua própria resposta',
@@ -874,6 +875,7 @@ export const pt: TranslationStructure = {
             yesAllowEverything: 'Sim, permitir tudo durante esta sessão',
             yesForTool: 'Sim, não perguntar novamente para esta ferramenta',
             noTellClaude: 'Não, fornecer feedback',
+            cancelInterrupt: 'Cancelar e interromper',
         }
     },
 
@@ -1008,7 +1010,13 @@ export const pt: TranslationStructure = {
         friendRequestGeneric: 'Novo pedido de amizade',
         friendAccepted: ({ name }: { name: string }) => `Agora você é amigo de ${name}`,
         friendAcceptedGeneric: 'Pedido de amizade aceito',
-    }
+    },
+
+    imageViewer: {
+        close: 'Fechar',
+        pinchToZoom: 'Pinça para ampliar',
+        imageAlt: ({ name }: { name: string }) => `Imagem: ${name}`,
+    },
 } as const;
 
 export type TranslationsPt = typeof pt;
