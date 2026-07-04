@@ -23,6 +23,7 @@ import { useTrackScreens } from '@/track/useTrackScreens';
 import { RealtimeProvider } from '@/realtime/RealtimeProvider';
 import { FaviconPermissionIndicator } from '@/components/web/FaviconPermissionIndicator';
 import { CommandPaletteProvider } from '@/components/CommandPalette/CommandPaletteProvider';
+import { ImageViewerProvider } from '@/components/ImageViewer';
 import { StatusBarProvider } from '@/components/StatusBarProvider';
 // import * as SystemUI from 'expo-system-ui';
 import { initConsoleLogging, setConsoleOutputEnabled } from '@/utils/consoleLogging';
@@ -396,11 +397,13 @@ export default function RootLayout() {
                             <ModalProvider>
                                 <BrowserNavigationShortcuts />
                                 <CommandPaletteProvider>
+                                    <ImageViewerProvider>
                                     <RealtimeProvider>
                                         <HorizontalSafeAreaWrapper>
                                             <SidebarNavigator />
                                         </HorizontalSafeAreaWrapper>
                                     </RealtimeProvider>
+                                    </ImageViewerProvider>
                                 </CommandPaletteProvider>
                             </ModalProvider>
                         </ThemeProvider>

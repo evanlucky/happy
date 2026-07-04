@@ -785,7 +785,11 @@ export async function runCodex(opts: {
     });
 
     // Start Happy MCP server (HTTP) and prepare STDIO bridge config for Codex
-    const happyServer = await startHappyServer(session);
+    // The getAgentContext closure is read by the send_image tool handler at
+    // invocation time, so it always reflects the live Codex turn id.
+    const happyServer = await startHappyServer(session, {
+        getAgentContext: () => ({ turn: client.turnId, codexItemId: null, claudeUuid: null }),
+    });
     // Launch the bridge via `node <path>` (rather than relying on the .mjs shebang)
     // so it works on Windows, where Windows can't execute shebang scripts directly.
     // codex would otherwise fail to start the MCP server, the change_title tool would
@@ -961,6 +965,7 @@ export async function runCodex(opts: {
                     mode: message.mode,
                     includeAppendSystemPrompt,
                     includeTitleInstruction: first,
+                    includeImageInstruction: first,
                 });
 
                 const result = await client.sendTurnAndWait(turnPrompt, {

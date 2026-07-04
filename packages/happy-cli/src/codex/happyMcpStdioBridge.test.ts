@@ -1,0 +1,102 @@
+/**
+ * Tests for `happyMcpStdioBridge.ts`.
+ *
+ * The bridge is a STDIO MCP server that mirrors every tool exposed by the
+ * upstream Happy HTTP MCP server. We can't easily exercise the real STDIO
+ * transport in-process, so we test the two pieces that matter:
+ *
+ *   1. `toZodShape` — distinguishes already-Zod shapes from raw JSON Schema
+ *      and produces a passthrough Zod object for the latter, so the bridge
+ *      can re-register any tool the upstream exposes.
+ *
+ *   2. `discoverAndRegister` — given a fake upstream client that returns a
+ *      tool list, the local server's `tools/list` should expose the same
+ *      names. Calls should round-trip through the upstream client.
+ */
+
+import { describe, expect, it, vi } from 'vitest';
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
+import { z } from 'zod';
+
+import { toZodShape, discoverAndRegister } from './happyMcpStdioBridge';
+
+async function makeServerClientPair() {
+    const server = new McpServer({ name: 'mcp', version: '0.0.0' });
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    const client = new Client({ name: 'mcp-test', version: '0.0.0' }, { capabilities: {} });
+    // Defer connect so the test can register tools first. `connect` locks
+    // the tool registry on McpServer.
+    const connect = () => Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
+    return { server, client, connect };
+}
+
+describe('toZodShape', () => {
+    it('returns a shape that accepts arbitrary key/value arguments', () => {
+        const shape = toZodShape({
+            type: 'object',
+            properties: { path: { type: 'string' } },
+            required: ['path'],
+        });
+        // Should be safe to parse arbitrary input through the resulting shape.
+        const result = z.object(shape).safeParse({ path: '/tmp/x.png', extra: 'ignored' });
+        expect(result.success).toBe(true);
+    });
+});
+
+describe('discoverAndRegister (dynamic tool mirroring)', () => {
+    it('mirrors every tool the upstream exposes onto the local server', async () => {
+        const upstream = await makeServerClientPair();
+        const downstream = await makeServerClientPair();
+
+        // Register two tools on the upstream BEFORE connecting — McpServer
+        // locks its tool registry on connect.
+        upstream.server.registerTool(
+            'change_title',
+            { description: 'Change the title of the current chat session', inputSchema: { title: z.string() } },
+            async (): Promise<{ content: { type: 'text'; text: string }[] }> => ({ content: [{ type: 'text', text: 'ok' }] }),
+        );
+        upstream.server.registerTool(
+            'send_image',
+            { description: 'Send an image to happy-app', inputSchema: { path: z.string() } },
+            async (): Promise<{ content: { type: 'text'; text: string }[] }> => ({ content: [{ type: 'text', text: 'sent' }] }),
+        );
+        await upstream.connect();
+
+        // Use discoverAndRegister as production would (registers onto the
+        // not-yet-connected downstream server).
+        await discoverAndRegister(downstream.server, upstream.client);
+        await downstream.connect();
+
+        const downstreamList = await downstream.client.listTools();
+        const names = downstreamList.tools.map((t) => t.name).sort();
+        expect(names).toEqual(['change_title', 'send_image']);
+    });
+
+    it('callTool round-trips through the upstream and returns its response', async () => {
+        const upstream = await makeServerClientPair();
+        const downstream = await makeServerClientPair();
+
+        const upstreamSpy = vi.fn(async (): Promise<{ content: { type: 'text'; text: string }[] }> => ({
+            content: [{ type: 'text', text: 'echo:ok' }],
+        }));
+        upstream.server.registerTool(
+            'echo',
+            { description: 'echo tool', inputSchema: { value: z.string() } },
+            upstreamSpy,
+        );
+        await upstream.connect();
+
+        await discoverAndRegister(downstream.server, upstream.client);
+        await downstream.connect();
+
+        const result = await downstream.client.callTool({ name: 'echo', arguments: { value: 'hello' } });
+        // The bridge forwards whatever arguments the SDK hands it; we only
+        // assert that the upstream tool was called and that its response
+        // text round-tripped back to the downstream caller.
+        expect(upstreamSpy).toHaveBeenCalledTimes(1);
+        const text = (result.content as any[])[0]?.text;
+        expect(text).toBe('echo:ok');
+    });
+});

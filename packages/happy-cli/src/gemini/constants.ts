@@ -27,3 +27,13 @@ export const CHANGE_TITLE_INSTRUCTION = trimIdent(
   `Based on this message, call functions.happy__change_title to change chat session title that would represent the current task. If chat idea would change dramatically - call this function again to update the title.`
 );
 
+/**
+ * Instruction for sending images to happy-app.
+ * Teaches the agent to call the `send_image` MCP function whenever it
+ * produces or saves an image locally, instead of merely mentioning the path
+ * in its reply text (which the user would not see).
+ */
+export const SEND_IMAGE_INSTRUCTION = trimIdent(
+  `Whenever you generate, save, or download an image (chart, screenshot, plot, rendered figure, generated PNG, etc.) to a local file path, ALWAYS call the function functions.happy__send_image with the absolute path so it appears as an image bubble in the user's happy app. Do not just mention the path in your reply — the user will not see it unless you call this function.`
+);
+

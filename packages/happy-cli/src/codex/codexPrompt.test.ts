@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { CHANGE_TITLE_INSTRUCTION } from '@/gemini/constants';
+import { CHANGE_TITLE_INSTRUCTION, SEND_IMAGE_INSTRUCTION } from '@/gemini/constants';
 import {
     buildCodexTurnPrompt,
     hashCodexEnhancedMode,
@@ -63,6 +63,38 @@ describe('buildCodexTurnPrompt', () => {
             '<options><option>Yes</option></options>\n\n' +
             'start fresh',
         );
+    });
+
+    it('appends the send_image instruction after change_title when both are enabled on the first turn', () => {
+        const prompt = buildCodexTurnPrompt({
+            message: 'first turn',
+            mode: {
+                appendSystemPrompt: '<options><option>Yes</option></options>',
+            },
+            includeAppendSystemPrompt: true,
+            includeTitleInstruction: true,
+            includeImageInstruction: true,
+        });
+
+        expect(prompt).toBe(
+            '<options><option>Yes</option></options>\n\n' +
+            'first turn\n\n' +
+            CHANGE_TITLE_INSTRUCTION + '\n\n' +
+            SEND_IMAGE_INSTRUCTION,
+        );
+    });
+
+    it('omits the send_image instruction when includeImageInstruction is false', () => {
+        const prompt = buildCodexTurnPrompt({
+            message: 'follow-up turn',
+            mode: {},
+            includeAppendSystemPrompt: false,
+            includeTitleInstruction: false,
+            includeImageInstruction: false,
+        });
+
+        expect(prompt).toBe('follow-up turn');
+        expect(prompt).not.toContain(SEND_IMAGE_INSTRUCTION);
     });
 });
 

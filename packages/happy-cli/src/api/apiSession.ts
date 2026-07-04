@@ -217,117 +217,11 @@ function extractLocalTranscriptImageAttachments(body: RawJSONLines): LocalImageA
     return [];
 }
 
-/**
- * Matching image file paths that Claude mentions in assistant text/thinking
- * blocks. The daemon treats these as if the agent had returned base64:
- * reads the file, runs mime sniffing, and uploads it as an agent file
- * envelope under the same turn the mapper just installed.
- *
- * Only absolute paths (`/Users/...`, `/home/...`, `/tmp/...`,
- * `/var/...`, `/private/...`) and `~`/`~/...` expansions are scanned.
- * Relative paths are rejected — the agent rarely generates real files at
- * the daemon's working directory, and matching them risks pulling code
- * example output paths instead of intended deliverables.
- */
-const ASSISTANT_IMAGE_PATH_REGEX = /(?:~(?:\/[^/\s]+)?\/?|\/(?:Users|home|var|tmp|private)\/[^\s'"<>|)]*?)\.(png|jpg|jpeg|webp|gif|heic)(?=\b|[)'"\s,;]|$)/gi;
-
-// Cap and timeout guard so a flapping disk never wedges the daemon.
-const ASSISTANT_SCAN_MAX_FILE_BYTES = 10 * 1024 * 1024;
-const ASSISTANT_SCAN_TIMEOUT_MS = 200;
-
-function expandAssistantImagePath(rawPath: string): string | null {
-    if (rawPath.startsWith('~/')) {
-        return nodePath.join(homedir(), rawPath.slice(2));
-    }
-    if (rawPath === '~') {
-        return homedir();
-    }
-    if (rawPath.startsWith('~')) {
-        return nodePath.join(homedir(), rawPath.slice(1));
-    }
-    return rawPath;
-}
-
-async function readAssistantPathAttachment(rawPath: string, index: number): Promise<LocalImageAttachment | null> {
-    const expanded = expandAssistantImagePath(rawPath);
-    if (!expanded || !nodePath.isAbsolute(expanded)) {
-        return null;
-    }
-
-    let statResult: fsSync.Stats;
-    try {
-        statResult = await Promise.race([
-            fsSync.promises.stat(expanded),
-            new Promise<never>((_, reject) => {
-                setTimeout(() => reject(new Error('path-stat-timeout')), ASSISTANT_SCAN_TIMEOUT_MS);
-            }),
-        ]);
-    } catch {
-        return null;
-    }
-    if (!statResult.isFile() || statResult.size === 0 || statResult.size > ASSISTANT_SCAN_MAX_FILE_BYTES) {
-        return null;
-    }
-
-    let data: Uint8Array;
-    try {
-        const buf = await readFile(expanded);
-        data = new Uint8Array(buf);
-    } catch {
-        return null;
-    }
-    const detected = detectSupportedImageType(data);
-    if (!detected) {
-        return null;
-    }
-    return {
-        data,
-        mimeType: detected.mimeType,
-        name: `claude-agent-image-${index}.${detected.extension}`,
-        source: 'agent',
-    };
-}
-
-/**
- * Scan assistant text/thinking blocks in a transcript row for absolute paths
- * to local image files. Reads each unique file, sniffs the bytes through the
- * same detector used by the Codex image backfill, and returns
- * `LocalImageAttachment` entries with `source: 'agent'` so they ride the
- * existing agent upload pipeline.
- *
- * Files that don't exist, are too large, or whose content isn't an image
- * are silently dropped. Skips meta/sidechain rows so subagent transcripts
- * keep their own (currently unimplemented) image handling.
- */
-async function extractLocalAssistantImagePathAttachments(body: RawJSONLines): Promise<LocalImageAttachment[]> {
-    if (body.type !== 'assistant') return [];
-    if (body.isMeta || body.isSidechain) return [];
-    const content = (body as { message?: { content?: unknown } }).message?.content;
-    if (!Array.isArray(content)) return [];
-
-    const seen = new Set<string>();
-    const out: LocalImageAttachment[] = [];
-
-    for (const block of content) {
-        if (!isRecord(block)) continue;
-        const blockType = block.type;
-        if (blockType !== 'text' && blockType !== 'thinking') continue;
-        const text = (block as { text?: unknown }).text ?? (block as { thinking?: unknown }).thinking;
-        if (typeof text !== 'string') continue;
-
-        for (const match of text.matchAll(ASSISTANT_IMAGE_PATH_REGEX)) {
-            const rawPath = match[0];
-            if (seen.has(rawPath)) continue;
-            seen.add(rawPath);
-            const attachment = await readAssistantPathAttachment(rawPath, out.length + 1);
-            if (attachment) {
-                logger.debug(`[API] Uploaded assistant text-mentioned image ${attachment.name}`);
-                out.push(attachment);
-            }
-        }
-    }
-    return out;
-}
+// Cap and timeout guard so a flapping disk never wedges the daemon. Shared
+// by the local-image upload pipeline (the assistant regex scanner that used
+// to live here was removed in favour of `mcp__happy__send_image`).
+const LOCAL_IMAGE_SCAN_MAX_FILE_BYTES = 10 * 1024 * 1024;
+const LOCAL_IMAGE_SCAN_TIMEOUT_MS = 200;
 
 function escapeMultipartValue(value: string): string {
     return value.replaceAll('\r', '').replaceAll('\n', '').replaceAll('"', '%22');
@@ -630,6 +524,111 @@ export class ApiSessionClient extends EventEmitter {
         });
     }
 
+    /**
+     * Last non-null turn id the protocol mapper installed. Used as a fallback
+     * for callers (e.g. the `mcp__happy__send_image` tool handler) that need
+     * to produce an agent-role envelope but run outside the row-mapping
+     * pipeline. Refreshed by `sendClaudeSessionMessage` and
+     * `sendClaudeSessionMessageFromLocalTranscript` whenever the mapper sets
+     * `currentTurnId` to a non-null value.
+     */
+    private lastAgentTurnId: string | null = null;
+
+    /**
+     * Upload a local image file (by absolute path) to happy-server and enqueue
+     * a `file` envelope addressed to the user's phone. Backs the
+     * `mcp__happy__send_image` MCP tool.
+     *
+     * Resolution order for the agent turn id:
+     *   1. `opts.overrideTurn` (e.g. Codex app-server's live turn id, set by
+     *      the backend in `getAgentContext`).
+     *   2. `claudeSessionProtocolState.currentTurnId` (set by the most
+     *      recent row mapper call when the assistant is mid-turn).
+     *   3. `lastAgentTurnId` cache (a turn we previously opened — used when
+     *      the mapper hasn't run yet for the current row).
+     *
+     * If all three resolve to null, the envelope is emitted with
+     * `source: 'user'` so the phone reducer does not drop it. The bubble
+     * may render in the user side of the chat, but the image is preserved.
+     */
+    async uploadAgentImageFromPath(
+        filePath: string,
+        opts: {
+            caption?: string;
+            overrideTurn?: string | null;
+            overrideCodexItemId?: string | null;
+            overrideClaudeUuid?: string | null;
+        } = {},
+    ): Promise<{ ok: true; envelope: SessionEnvelope; size: number } | { ok: false; error: string }> {
+        // 1) Stat with timeout. Borrow the path-scan timeout/cap policy so
+        // flapping disks don't wedge the daemon.
+        let statResult: fsSync.Stats;
+        try {
+            statResult = await Promise.race([
+                fsSync.promises.stat(filePath),
+                new Promise<never>((_, reject) => {
+                    setTimeout(() => reject(new Error('path-stat-timeout')), LOCAL_IMAGE_SCAN_TIMEOUT_MS);
+                }),
+            ]);
+        } catch {
+            return { ok: false, error: `File not found or not readable: ${filePath}` };
+        }
+        if (!statResult.isFile() || statResult.size === 0) {
+            return { ok: false, error: `Not a regular file: ${filePath}` };
+        }
+        if (statResult.size > LOCAL_IMAGE_SCAN_MAX_FILE_BYTES) {
+            const mb = (statResult.size / 1024 / 1024).toFixed(1);
+            return { ok: false, error: `File too large: ${mb} MB (max 10 MB)` };
+        }
+
+        // 2) Read bytes.
+        let data: Uint8Array;
+        try {
+            const buf = await readFile(filePath);
+            data = new Uint8Array(buf);
+        } catch {
+            return { ok: false, error: `Failed to read file: ${filePath}` };
+        }
+
+        // 3) Detect MIME from magic bytes.
+        const detected = detectSupportedImageType(data);
+        if (!detected) {
+            return { ok: false, error: `Not a supported image type: ${filePath} (expected PNG/JPEG/WebP/GIF/HEIC)` };
+        }
+
+        // 4) Decide turn + source. The phone reducer drops agent-role
+        // envelopes without `turn` (see typesRaw.ts:548-550), so the
+        // fallback path demotes to `user` to keep the image visible.
+        const turn = opts.overrideTurn
+            ?? this.claudeSessionProtocolState.currentTurnId
+            ?? this.lastAgentTurnId;
+        const source: 'agent' | 'user' = turn ? 'agent' : 'user';
+        const name = nodePath.basename(filePath);
+
+        // 5) Upload + build envelope.
+        let envelope: SessionEnvelope;
+        try {
+            envelope = await this.uploadLocalImageAttachmentEnvelope(
+                { data, mimeType: detected.mimeType, name, source },
+                {
+                    turn: turn ?? undefined,
+                    codexItemId: opts.overrideCodexItemId ?? undefined,
+                    claudeUuid: opts.overrideClaudeUuid ?? undefined,
+                },
+            );
+        } catch (error) {
+            logger.debug('[API] Failed to upload agent image from path', { filePath, error });
+            return { ok: false, error: `Upload to happy-server failed: ${error instanceof Error ? error.message : String(error)}` };
+        }
+
+        // 6) Enqueue. `invalidate: true` flushes immediately so the file
+        // envelope lands on the phone in the same outbox flush as the
+        // MCP tool's `tool_result` reply.
+        this.enqueueSessionProtocolEnvelope(envelope, true);
+
+        return { ok: true, envelope, size: data.length };
+    }
+
     async uploadLocalImageAttachmentEnvelope(
         attachment: LocalImageAttachment,
         opts: Pick<CreateEnvelopeOptions, 'id' | 'time' | 'claudeUuid' | 'codexItemId' | 'turn'> = {},
@@ -903,6 +902,7 @@ export class ApiSessionClient extends EventEmitter {
     sendClaudeSessionMessage(body: RawJSONLines) {
         const mapped = mapClaudeLogMessageToSessionEnvelopes(body, this.claudeSessionProtocolState);
         this.claudeSessionProtocolState.currentTurnId = mapped.currentTurnId;
+        if (mapped.currentTurnId) this.lastAgentTurnId = mapped.currentTurnId;
         this.enqueueSessionProtocolEnvelopes(mapped.envelopes);
         this.applyClaudeSessionMessageSideEffects(body);
     }
@@ -925,16 +925,7 @@ export class ApiSessionClient extends EventEmitter {
      */
     async sendClaudeSessionMessageFromLocalTranscript(body: RawJSONLines): Promise<void> {
         const attachments = extractLocalTranscriptImageAttachments(body);
-        // For assistant rows, also scan text/thinking blocks for absolute
-        // image paths the model mentioned (e.g. "saved to /Users/foo/x.png").
-        // These never appear as transcript image blocks — the model wrote
-        // the file out-of-band and only told us where it landed — so the
-        // base64 scanner above wouldn't see them. We fold them into the
-        // agent attachments and reuse the agent branch below.
-        const pathAttachments = body.type === 'assistant'
-            ? await extractLocalAssistantImagePathAttachments(body)
-            : [];
-        if (attachments.length === 0 && pathAttachments.length === 0) {
+        if (attachments.length === 0) {
             this.sendClaudeSessionMessage(body);
             return;
         }
@@ -943,7 +934,7 @@ export class ApiSessionClient extends EventEmitter {
             ? (body as { uuid: string }).uuid
             : undefined;
         const userAttachments = attachments.filter((a) => a.source === 'user');
-        const agentAttachments = [...attachments.filter((a) => a.source === 'agent'), ...pathAttachments];
+        const agentAttachments = attachments.filter((a) => a.source === 'agent');
 
         // 1) User images: close the prior turn, then upload without a turn id.
         if (userAttachments.length > 0) {
@@ -971,6 +962,7 @@ export class ApiSessionClient extends EventEmitter {
         // agent images that came in via this row.
         const mapped = mapClaudeLogMessageToSessionEnvelopes(body, this.claudeSessionProtocolState);
         this.claudeSessionProtocolState.currentTurnId = mapped.currentTurnId;
+        if (mapped.currentTurnId) this.lastAgentTurnId = mapped.currentTurnId;
         this.enqueueSessionProtocolEnvelopes(mapped.envelopes, mapped.envelopes.length > 0);
 
         // 3) Agent images: reuse the turn the mapper just installed. The phone
@@ -980,9 +972,6 @@ export class ApiSessionClient extends EventEmitter {
         let uploadedAnyAgentImage = false;
         const turn = this.claudeSessionProtocolState.currentTurnId;
         if (turn) {
-            // Both base64 image blocks from the transcript scanner and image
-            // paths the assistant mentioned in its text are stacked into
-            // `agentAttachments` already — see the fast-path guard above.
             for (const attachment of agentAttachments) {
                 try {
                     const envelope = await this.uploadLocalImageAttachmentEnvelope(attachment, { claudeUuid, turn });

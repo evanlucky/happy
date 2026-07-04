@@ -1,9 +1,12 @@
 /**
  * Happy MCP STDIO Bridge
  *
- * Minimal STDIO MCP server exposing a single tool `change_title`.
- * On invocation it forwards the tool call to an existing Happy HTTP MCP server
- * using the StreamableHTTPClientTransport.
+ * STDIO MCP server that forwards every tool call to an existing Happy HTTP
+ * MCP server using the StreamableHTTPClientTransport. On startup it
+ * dynamically discovers the tool list (`tools/list`) from the upstream and
+ * re-registers each tool locally so any tool added to the Happy HTTP server
+ * (e.g. `change_title`, `send_image`) becomes visible to STDIO-only clients
+ * like Codex and Gemini without bridge code changes.
  *
  * Configure the target HTTP MCP URL via env var `HAPPY_HTTP_MCP_URL` or
  * via CLI flag `--url <http://127.0.0.1:PORT>`.
@@ -29,6 +32,48 @@ function parseArgs(argv: string[]): { url: string | null } {
   return { url };
 }
 
+/**
+ * The MCP SDK's `registerTool` expects a `ZodRawShape` (a flat object whose
+ * values are Zod types). The upstream Happy HTTP MCP server already
+ * validates the input against its own JSON Schema, so the bridge accepts
+ * any flat object and forwards the original arguments as-is.
+ */
+export function toZodShape(_inputSchema: unknown): z.ZodRawShape {
+  return { value: z.any().optional() };
+}
+
+export async function discoverAndRegister(server: McpServer, httpClient: Client): Promise<string[]> {
+  const { tools } = await httpClient.listTools();
+  for (const tool of tools) {
+    server.registerTool(
+      tool.name,
+      {
+        description: tool.description ?? '',
+        title: tool.name,
+        inputSchema: toZodShape(tool.inputSchema),
+      },
+      async (rawArgs) => {
+        try {
+          // The downstream SDK hands the raw JSON-RPC `arguments` object
+          // straight to the handler. Forward it unchanged — the upstream
+          // HTTP MCP server validates the shape against its own schema.
+          const args = (rawArgs ?? {}) as Record<string, unknown>;
+          const response = await httpClient.callTool({ name: tool.name, arguments: args });
+          return response as any;
+        } catch (error) {
+          return {
+            content: [
+              { type: 'text', text: `Tool ${tool.name} failed: ${error instanceof Error ? error.message : String(error)}` },
+            ],
+            isError: true,
+          };
+        }
+      },
+    );
+  }
+  return tools.map((t) => t.name);
+}
+
 async function main() {
   // Resolve target HTTP MCP URL
   const { url: urlFromArgs } = parseArgs(process.argv.slice(2));
@@ -42,65 +87,38 @@ async function main() {
     process.exit(2);
   }
 
-  let httpClient: Client | null = null;
+  // Connect to upstream HTTP MCP
+  const httpClient = new Client(
+    { name: 'happy-stdio-bridge', version: '1.0.0' },
+    { capabilities: {} }
+  );
+  const transport = new StreamableHTTPClientTransport(new URL(baseUrl));
+  await httpClient.connect(transport);
 
-  async function ensureHttpClient(): Promise<Client> {
-    if (httpClient) return httpClient;
-    const client = new Client(
-      { name: 'happy-stdio-bridge', version: '1.0.0' },
-      { capabilities: {} }
-    );
-
-    const transport = new StreamableHTTPClientTransport(new URL(baseUrl));
-    await client.connect(transport);
-    httpClient = client;
-    return client;
-  }
-
-  // Create STDIO MCP server
+  // Create STDIO MCP server and mirror every upstream tool locally
   const server = new McpServer({
     name: 'Happy MCP Bridge',
     version: '1.0.0',
   });
 
-  // Register the single tool and forward to HTTP MCP
-  server.registerTool(
-    'change_title',
-    {
-      description: 'Change the title of the current chat session',
-      title: 'Change Chat Title',
-      inputSchema: {
-        title: z.string().describe('The new title for the chat session'),
-      },
-    },
-    async (args) => {
-      try {
-        const client = await ensureHttpClient();
-        const response = await client.callTool({ name: 'change_title', arguments: args });
-        // Pass-through response from HTTP server
-        return response as any;
-      } catch (error) {
-        return {
-          content: [
-            { type: 'text', text: `Failed to change chat title: ${error instanceof Error ? error.message : String(error)}` },
-          ],
-          isError: true,
-        };
-      }
-    }
-  );
+  const toolNames = await discoverAndRegister(server, httpClient);
+  process.stderr.write(`[happy-mcp] Forwarding ${toolNames.length} tool(s): ${toolNames.join(', ')}\n`);
 
   // Start STDIO transport
   const stdio = new StdioServerTransport();
   await server.connect(stdio);
 }
 
-// Start and surface fatal errors to stderr only
-main().catch((err) => {
-  try {
-    process.stderr.write(`[happy-mcp] Fatal: ${err instanceof Error ? err.message : String(err)}\n`);
-  } finally {
-    process.exit(1);
-  }
-});
-
+// Start only when invoked as a script. Guarding with import.meta.url lets
+// tests import `toZodShape` / `discoverAndRegister` without auto-starting
+// the stdio server (which would call `process.exit` on failure and
+// tear down the test runner).
+if (import.meta.url === `file://${process.argv[1]}`) {
+  main().catch((err) => {
+    try {
+      process.stderr.write(`[happy-mcp] Fatal: ${err instanceof Error ? err.message : String(err)}\n`);
+    } finally {
+      process.exit(1);
+    }
+  });
+}

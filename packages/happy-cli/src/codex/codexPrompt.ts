@@ -1,5 +1,5 @@
 import type { PermissionMode } from '@/api/types';
-import { CHANGE_TITLE_INSTRUCTION } from '@/gemini/constants';
+import { CHANGE_TITLE_INSTRUCTION, SEND_IMAGE_INSTRUCTION } from '@/gemini/constants';
 import { hashObject } from '@/utils/deterministicJson';
 
 import type { ReasoningEffort } from './codexAppServerTypes';
@@ -27,6 +27,7 @@ export function buildCodexTurnPrompt(opts: {
     mode: Pick<CodexEnhancedMode, 'appendSystemPrompt'>;
     includeAppendSystemPrompt: boolean;
     includeTitleInstruction: boolean;
+    includeImageInstruction?: boolean;
 }): string {
     const parts: string[] = [];
 
@@ -38,6 +39,9 @@ export function buildCodexTurnPrompt(opts: {
 
     if (opts.includeTitleInstruction) {
         parts.push(CHANGE_TITLE_INSTRUCTION);
+    }
+    if (opts.includeImageInstruction) {
+        parts.push(SEND_IMAGE_INSTRUCTION);
     }
 
     return parts.join('\n\n');

@@ -6,6 +6,8 @@ import { shouldIncludeCoAuthoredBy } from "./claudeSettings";
  */
 const BASE_SYSTEM_PROMPT = (() => trimIdent(`
     ALWAYS when you start a new chat - you must call a tool "mcp__happy__change_title" to set a chat title. When you think chat title is not relevant anymore - call the tool again to change it. When chat name is too generic and you have a change to make it more specific - call the tool again to change it. This title is needed to easily find the chat in the future. Help human.
+
+    Whenever you generate, save, or download an image (chart, screenshot, plot, rendered figure, generated PNG, etc.) to a local file path on disk, ALWAYS call the tool "mcp__happy__send_image" with the absolute path so it appears as an image bubble in the user's happy app. Do not just mention the path in your reply text — the user will not see it unless you call this tool.
 `))();
 
 /**

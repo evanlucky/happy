@@ -8,13 +8,14 @@
  * ratio is used until the actual image lands and contentFit shows it.
  */
 import * as React from 'react';
-import { View, Text } from 'react-native';
+import { View, Text, Pressable } from 'react-native';
 import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 import { ToolViewProps } from './_all';
 import { z } from 'zod';
 import { useAttachmentImage } from '@/hooks/useAttachmentImage';
+import { useImageViewer } from '@/components/ImageViewer';
 import { thumbhashToDataUri } from '@/utils/thumbhash';
 
 const fileInputSchema = z.object({
@@ -47,6 +48,7 @@ export const FileView = React.memo<ToolViewProps>(({ tool, sessionId }) => {
     }, [image?.thumbhash]);
 
     const { uri, error } = useAttachmentImage(sessionId ?? '', sessionId ? ref : undefined);
+    const { showImage } = useImageViewer();
 
     // Pick display dimensions. Real w/h drives the aspect ratio when present,
     // but a missing image{} block (older messages, iOS picker that didn't
@@ -66,20 +68,28 @@ export const FileView = React.memo<ToolViewProps>(({ tool, sessionId }) => {
 
     return (
         <View style={styles.inlineContainer}>
-            <View style={[styles.inlineWrapper, { borderColor: theme.colors.divider }]}>
-                <Image
-                    source={uri ? { uri } : undefined}
-                    placeholder={placeholder}
-                    style={[{ width: displayW, height: displayH }, styles.inlineImage]}
-                    contentFit="cover"
-                    transition={150}
-                />
-                {error && !uri && (
-                    <View style={[styles.errorOverlay, { backgroundColor: theme.colors.surfaceHigh }]}>
-                        <Ionicons name="alert-circle-outline" size={20} color={theme.colors.textSecondary} />
-                    </View>
-                )}
-            </View>
+            <Pressable
+                onPress={() => { if (uri) showImage({ uri, name }); }}
+                disabled={!uri}
+                accessibilityRole="imagebutton"
+                accessibilityLabel={name}
+                hitSlop={4}
+            >
+                <View style={[styles.inlineWrapper, { borderColor: theme.colors.divider }]}>
+                    <Image
+                        source={uri ? { uri } : undefined}
+                        placeholder={placeholder}
+                        style={[{ width: displayW, height: displayH }, styles.inlineImage]}
+                        contentFit="cover"
+                        transition={150}
+                    />
+                    {error && !uri && (
+                        <View style={[styles.errorOverlay, { backgroundColor: theme.colors.surfaceHigh }]}>
+                            <Ionicons name="alert-circle-outline" size={20} color={theme.colors.textSecondary} />
+                        </View>
+                    )}
+                </View>
+            </Pressable>
             <Text style={[styles.filename, { color: theme.colors.textSecondary }]} numberOfLines={1}>{name}</Text>
         </View>
     );
