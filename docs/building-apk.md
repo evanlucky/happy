@@ -168,6 +168,52 @@ Modal.alert(t('common.success'), t('modals.terminalConnectedSuccessfully'), [
 - 用 `sync.refreshMachines()` 而不是 `sync.machinesSync.invalidate()`——后者是 `private`，TypeScript 编译会报 `TS2341: Property 'machinesSync' is private`。
 - `waitForOnlineMachine` 需要 `storage`（`@/sync/storage`）和 `isMachineOnline`（`@/utils/machineUtils`）两个新 import。
 
+### 坑 4：本地 APK 被 Expo OTA 覆盖成线上 JS
+
+**症状**：
+
+- 刚 `adb install -r app-release.apk` 后，新改的 UI 能看到。
+- 过一会儿或点击 app 里的"有更新/更新"提示后，同一页面又变回旧行为。
+- 例如本地包刚能看到 `Add agent ID`，测试语音或重新进入设置页后，按钮和底部 agent id 列表又消失。
+
+**根因**：本地打的 development 包也是 `com.slopus.happy.dev`，如果 native 配置里 `expo.modules.updates.ENABLED=true`，app 会按 manifest 里的 `EXPO_UPDATE_URL` 和 `expo-channel-name` 拉 Expo Updates。历史上 `app.config.js` 把 updates channel 硬编码成 `production`，所以本地 APK 会下载线上 production JS bundle。用户点击"更新"后，运行的就不再是 APK 内嵌的本地 JS。
+
+**处理**：
+
+1. 本地用于真机验证的 development APK 必须禁用 OTA：
+
+   ```xml
+   <meta-data android:name="expo.modules.updates.ENABLED" android:value="false"/>
+   ```
+
+2. `app.config.js` 里不要对所有变体硬编码 production channel。development 变体应禁用 updates；preview/production 再分别使用自己的 channel：
+
+   ```javascript
+   updates: variant === 'development'
+       ? { enabled: false }
+       : {
+           url: "https://u.expo.dev/4558dd3d-cd5a-47cd-bad9-e591a241cc06",
+           requestHeaders: {
+               "expo-channel-name": variant
+           }
+       },
+   ```
+
+3. 如果手机上已经点过更新，重新安装修复后的 APK；保留数据安装可以用：
+
+   ```bash
+   adb install -r packages/happy-app/android/app/build/outputs/apk/release/app-release.apk
+   ```
+
+4. 如果仍怀疑被旧 OTA 缓存影响，先确认 merged manifest：
+
+   ```bash
+   rg -n "expo.modules.updates.ENABLED|UPDATES_CONFIGURATION_REQUEST_HEADERS" \
+     packages/happy-app/android/app/build/intermediates/merged_manifests/release/processReleaseManifest/AndroidManifest.xml
+   ```
+
+   development 本地包应看到 `ENABLED=false`。不要在本地测试包里点击"更新"提示；正常情况下禁用 OTA 后不应再出现该提示。
+
 ## 验证清单
 
 打完后建议按顺序验证：
@@ -185,10 +231,12 @@ Modal.alert(t('common.success'), t('modals.terminalConnectedSuccessfully'), [
 
 3. **JS bundle 是否更新**：重新构建后 `app-release.apk` 的 SHA256 必须跟上次不同（说明 JS 真的被重新打进 APK）。
 
+4. **本地 development 包没有 OTA 覆盖风险**：确认 merged manifest 中 `expo.modules.updates.ENABLED=false`。如果 app 提示有更新并且用户点了更新，优先怀疑运行中的 JS 已被 Expo OTA 替换，回到 "坑 4"。
+
 ## 调试模式与 OTA
 
 - 调试：`pnpm --filter happy-app android:dev` 启动 Expo dev server + 安卓模拟器
-- OTA：`pnpm ota` 部署 over-the-air 更新到 production 分支（来自 `CLAUDE.md`）
+- OTA：`pnpm ota` 部署 over-the-air 更新到 production 分支（来自 `CLAUDE.md`）。不要让本地 development APK 自动拉 production OTA，否则会掩盖本地改动。
 
 ## 后续可优化方向
 

@@ -48,7 +48,7 @@ pnpm --filter happy-app android:dev     # Android 模拟器
 pnpm web                                # 浏览器（web shortcut）
 ```
 
-打 APK 实战步骤见 [`docs/building-apk.md`](docs/building-apk.md)，含 debug/release 区别、happy-wire 必须先 build、sandbox 锁文件等踩坑。
+打 APK 实战步骤见 [`docs/building-apk.md`](docs/building-apk.md)，含 debug/release 区别、happy-wire 必须先 build、sandbox 锁文件、Expo OTA 覆盖本地 JS 等踩坑。
 
 ### happy-cli
 
@@ -56,6 +56,8 @@ pnpm web                                # 浏览器（web shortcut）
 pnpm --filter happy build
 pnpm --filter happy cli:install         # build + link 到全局 `happy` + 重启 daemon
 ```
+
+CLI 新版本在本机打包并确认正常后，默认继续部署到 `ssh mbp2013`，让远端 `happy` / `happycodex` 也使用同一份当前仓库构建。部署步骤和验证清单见 [`docs/cli-deployment.md`](docs/cli-deployment.md)。不要在 CLI 构建、typecheck 或基础验证失败时部署远端。
 
 ### happy-server
 
@@ -113,6 +115,7 @@ pnpm env:tailscale     # 通过 tailscale 暴露
 - [`docs/protocol.md`](docs/protocol.md) —— WebSocket 协议基础
 - [`docs/encryption.md`](docs/encryption.md) —— 端到端加密边界
 - [`docs/building-apk.md`](docs/building-apk.md) —— Android APK 打包实战
+- [`docs/cli-deployment.md`](docs/cli-deployment.md) —— Happy CLI 本机验证后部署到 `mbp2013` 的流程
 
 ## 已知常见坑
 
@@ -121,6 +124,7 @@ pnpm env:tailscale     # 通过 tailscale 暴露
 1. **happy-wire 没 build**——首次打 release APK 必失败，Metro 找不到 `@slopus/happy-wire`。先 `cd packages/happy-wire && pnpm build`。
 2. **Gradle wrapper `.lck` 锁**——用 Claude Code 时若触发 gradle，需要 `dangerouslyDisableSandbox: true` 或手动清理锁标记让 wrapper 重新解压。
 3. **Release 必须轮询等待 `sync.refreshMachines()`**——扫码成功后只调 `authApprove` 不刷 store，终端 tab 和新建会话页都看不到电脑。完整修复在 `useConnectTerminal.ts` 的 `waitForOnlineMachine()`（最多 15 秒轮询），详见 [`docs/building-apk.md`](docs/building-apk.md) 坑 3。
+4. **本地 APK 不要被 Expo OTA 覆盖**——development 真机验证包必须禁用 `expo-updates`；如果用户看到"有更新"并点击，app 可能从 Expo production channel 拉线上 JS，导致刚安装的本地改动消失。打包后检查 merged manifest 里 `expo.modules.updates.ENABLED=false`，详见 [`docs/building-apk.md`](docs/building-apk.md) 坑 4。
 
 ## monorepo 后置脚本
 

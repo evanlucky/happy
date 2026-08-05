@@ -18,6 +18,7 @@ import { sync } from '@/sync/sync';
 import { trackPaywallButtonClicked } from '@/track';
 import { getVoiceExperimentStatus, getVoiceUpsellVariantLabel } from '@/realtime/voiceExperiment';
 import { getVoiceLocalCounters, resetVoiceLocalCounters } from '@/sync/persistence';
+import { getVoiceByoRowOrder, shouldShowVoicePromptGuide } from './voiceSettingsRows';
 
 function formatVoiceTime(totalSeconds: number): string {
     const mins = Math.floor(totalSeconds / 60);
@@ -33,13 +34,15 @@ export default React.memo(function VoiceSettingsScreen() {
     const [voiceBypassToken, setVoiceBypassToken] = useSettingMutable('voiceBypassToken');
     const [rawVoiceAgentIds, setVoiceAgentIds] = useSettingMutable('voiceAgentIds');
     const [voiceActiveAgentIndex, setVoiceActiveAgentIndex] = useSettingMutable('voiceActiveAgentIndex');
-    // Normalize voiceAgentIds locally — the schema stores an array, so derive
-    // this view once at render time and keep the setter name unchanged for
-    // existing call sites.
+    // voiceAgentIds 在 schema 中是数组，这里只在渲染时做一次本地归一化。
     const voiceAgentIds = React.useMemo(
         () => (Array.isArray(rawVoiceAgentIds) ? rawVoiceAgentIds : []),
         [rawVoiceAgentIds],
     );
+    const activeVoiceAgentIndex = voiceAgentIds.length === 0
+        ? 0
+        : Math.min(Math.max(0, voiceActiveAgentIndex), voiceAgentIds.length - 1);
+    const voiceByoRowOrder = React.useMemo(() => getVoiceByoRowOrder(), []);
     const [voiceUpsellOverride, setVoiceUpsellOverride] = useLocalSettingMutable('voiceUpsellOverride');
     const experiments = useSetting('experiments');
     const devModeEnabled = __DEV__ || useLocalSetting('devModeEnabled');
@@ -102,29 +105,25 @@ export default React.memo(function VoiceSettingsScreen() {
         if (!confirmed) return;
         const next = voiceAgentIds.filter((_, i) => i !== index);
         setVoiceAgentIds(next);
-        // Recompute active index: prefer to keep the currently-active one if it
-        // still exists; otherwise clamp to the new last entry.
-        let nextIndex = voiceActiveAgentIndex;
         if (next.length === 0) {
-            nextIndex = 0;
             setVoiceCustomAgentId(null);
             setVoiceBypassToken(false);
-        } else if (index < voiceActiveAgentIndex) {
-            nextIndex = voiceActiveAgentIndex - 1;
+        } else if (index < activeVoiceAgentIndex) {
+            const nextIndex = activeVoiceAgentIndex - 1;
             setVoiceActiveAgentIndex(nextIndex);
             setVoiceCustomAgentId(next[nextIndex]);
-        } else if (index === voiceActiveAgentIndex) {
-            nextIndex = Math.min(voiceActiveAgentIndex, next.length - 1);
+        } else if (index === activeVoiceAgentIndex) {
+            const nextIndex = Math.min(activeVoiceAgentIndex, next.length - 1);
             setVoiceActiveAgentIndex(nextIndex);
             setVoiceCustomAgentId(next[nextIndex]);
         }
-    }, [voiceAgentIds, voiceActiveAgentIndex, setVoiceAgentIds, setVoiceActiveAgentIndex, setVoiceCustomAgentId, setVoiceBypassToken]);
+    }, [voiceAgentIds, activeVoiceAgentIndex, setVoiceAgentIds, setVoiceActiveAgentIndex, setVoiceCustomAgentId, setVoiceBypassToken]);
 
     const handleSetActiveAgent = React.useCallback((index: number) => {
-        if (index === voiceActiveAgentIndex) return;
+        if (index === activeVoiceAgentIndex) return;
         setVoiceActiveAgentIndex(index);
         setVoiceCustomAgentId(voiceAgentIds[index] ?? null);
-    }, [voiceActiveAgentIndex, voiceAgentIds, setVoiceActiveAgentIndex, setVoiceCustomAgentId]);
+    }, [activeVoiceAgentIndex, voiceAgentIds, setVoiceActiveAgentIndex, setVoiceCustomAgentId]);
 
     const handleVoiceExperimentOverride = React.useCallback(() => {
         Modal.alert(
@@ -290,77 +289,80 @@ export default React.memo(function VoiceSettingsScreen() {
                 title={t('settingsVoice.byoTitle')}
                 footer={t('settingsVoice.byoDescription')}
             >
-                {voiceAgentIds.length === 0 ? (
-                    <Item
-                        title={t('settingsVoice.customAgentId')}
-                        subtitle={t('settingsVoice.customAgentIdNotSet')}
-                        icon={<Ionicons name="key-outline" size={29} color="#FF9500" />}
-                        onPress={handleAddAgentId}
-                    />
-                ) : (
-                    voiceAgentIds.map((agentId, index) => {
-                        const isActive = index === voiceActiveAgentIndex;
+                {voiceByoRowOrder.map((row) => {
+                    if (row === 'addAgent') {
                         return (
                             <Item
-                                key={`${index}-${agentId}`}
-                                title={agentId}
-                                subtitle={isActive ? t('settingsVoice.agentActive') : t('settingsVoice.agentInactive')}
-                                icon={
-                                    <Ionicons
-                                        name={isActive ? 'radio-button-on' : 'radio-button-off'}
-                                        size={29}
-                                        color={isActive ? '#34C759' : '#8E8E93'}
-                                    />
-                                }
-                                onPress={() => handleSetActiveAgent(index)}
-                                rightElement={
-                                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                                        {isActive && (
-                                            <Text style={{ fontSize: 12, color: '#34C759' }}>
-                                                {t('settingsVoice.agentActiveBadge')}
-                                            </Text>
-                                        )}
-                                        <Ionicons
-                                            name="trash-outline"
-                                            size={22}
-                                            color="#FF3B30"
-                                            onPress={() => handleRemoveAgentId(index)}
-                                        />
-                                    </View>
-                                }
+                                key={row}
+                                title={t('settingsVoice.addAgent')}
+                                icon={<Ionicons name="add-circle-outline" size={29} color="#007AFF" />}
+                                onPress={handleAddAgentId}
+                                showChevron={false}
                             />
                         );
-                    })
-                )}
-                <Item
-                    title={t('settingsVoice.addAgent')}
-                    icon={<Ionicons name="add-circle-outline" size={29} color="#007AFF" />}
-                    onPress={handleAddAgentId}
-                    showChevron={false}
-                />
-                <Item
-                    title={t('settingsVoice.bypassToken')}
-                    subtitle={t('settingsVoice.bypassTokenSubtitle')}
-                    icon={<Ionicons name="flash-outline" size={29} color="#FF3B30" />}
-                    rightElement={
-                        <Switch
-                            value={voiceBypassToken}
-                            onValueChange={setVoiceBypassToken}
-                        />
                     }
-                />
+                    if (row === 'agentIds') {
+                        return voiceAgentIds.map((agentId, index) => {
+                            const isActive = index === activeVoiceAgentIndex;
+                            return (
+                                <Item
+                                    key={`${row}-${index}-${agentId}`}
+                                    title={agentId}
+                                    subtitle={isActive ? t('settingsVoice.agentActive') : t('settingsVoice.agentInactive')}
+                                    icon={
+                                        <Ionicons
+                                            name={isActive ? 'radio-button-on' : 'radio-button-off'}
+                                            size={29}
+                                            color={isActive ? '#34C759' : '#8E8E93'}
+                                        />
+                                    }
+                                    onPress={() => handleSetActiveAgent(index)}
+                                    rightElement={
+                                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                                            {isActive && (
+                                                <Text style={{ fontSize: 12, color: '#34C759' }}>
+                                                    {t('settingsVoice.agentActiveBadge')}
+                                                </Text>
+                                            )}
+                                            <Ionicons
+                                                name="trash-outline"
+                                                size={22}
+                                                color="#FF3B30"
+                                                onPress={() => handleRemoveAgentId(index)}
+                                            />
+                                        </View>
+                                    }
+                                />
+                            );
+                        });
+                    }
+                    return (
+                        <Item
+                            key={row}
+                            title={t('settingsVoice.bypassToken')}
+                            subtitle={t('settingsVoice.bypassTokenSubtitle')}
+                            icon={<Ionicons name="flash-outline" size={29} color="#FF3B30" />}
+                            rightElement={
+                                <Switch
+                                    value={voiceBypassToken}
+                                    onValueChange={setVoiceBypassToken}
+                                />
+                            }
+                        />
+                    );
+                })}
             </ItemGroup>
 
-            {/* Prompt Guide — shown when custom agent is configured */}
-            {voiceCustomAgentId && (
+            {/* 配置 custom agent 后显示 prompt guide */}
+            {shouldShowVoicePromptGuide(voiceCustomAgentId) && (
                 <ItemGroup
                     title={t('settingsVoice.promptGuideTitle')}
                     footer={t('settingsVoice.promptGuideDescription')}
                 >
                     <Item
                         title={t('settingsVoice.customAgentId')}
-                        subtitle={voiceCustomAgentId}
-                        copy={voiceCustomAgentId}
+                        subtitle={voiceCustomAgentId || undefined}
+                        copy={voiceCustomAgentId || undefined}
                     />
                 </ItemGroup>
             )}
